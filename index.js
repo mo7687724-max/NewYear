@@ -1,7 +1,7 @@
 'use strict';
 /* ==========================================================================
    New Year Universe — 2026 → 2027
-   1. Config & helpers     5. Audio (synthesised + midnight song)
+   1. Config & helpers     5. Audio (the song + effects)
    2. Procedural textures  6. Countdown
    3. Sky (background)     7. Orbit & world clocks
    4. Effects (foreground) 8. Celebration, controls, start-up
@@ -1034,18 +1034,19 @@ class Effects {
   }
 }
 
-/* 5. Audio: synthesised with Web Audio, plus the midnight song file ------- */
+/* 5. Audio: one song file, plus effects synthesised with Web Audio -------- */
 
 class AudioEngine {
   constructor() {
     this.ctx = null;
     this.muted = false;
-    this.playing = false;
-    this.chord = 0;
+    this.playing = false;       // the song should be sounding
+    this.resumeAfter = false;   // it was already on before the celebration
+    this.onMusicChange = () => {};
     this.lastBoom = 0;
     this.song = $('#newYearSong');
-    this.songOn = false;
     this.primed = false;
+    this.song.addEventListener('ended', () => this.setPlaying(false));
   }
 
   /** Browsers only allow sound after a user gesture; call this from one. */
@@ -1067,10 +1068,6 @@ class AudioEngine {
       reverb.connect(wet).connect(this.master);
       this.space = reverb;
 
-      this.music = ctx.createGain();
-      this.music.gain.value = 0;
-      this.music.connect(this.master);
-      this.music.connect(reverb);
       this.noise = this.noiseBuffer(1.6, 0, 1);
     }
     if (this.ctx.state === 'suspended') this.ctx.resume();
@@ -1107,71 +1104,66 @@ class AudioEngine {
     osc.stop(t + attack + hold + release + .05);
   }
 
-  /* Ambient score: slow pads with sparse high notes ------------------------ */
+  /* The song -------------------------------------------------------------- */
+  setPlaying(on) {
+    this.playing = on;
+    this.onMusicChange(on);
+  }
+
+  /** Music button: play (looping) or pause where it is. */
   toggleMusic() {
-    if (!this.unlock()) return false;
-    this.playing = !this.playing;
-    this.updateMusicLevel();
-    clearTimeout(this.timer);
-    if (this.playing) this.playChord();
+    const waiting = this.playing && this.song.paused;   // autoplay was blocked
+    this.unlock();
+    if (this.playing && !waiting) {
+      this.setPlaying(false);
+      this.song.pause();
+    } else {
+      this.song.loop = true;
+      this.startSong();
+    }
     return this.playing;
   }
 
-  /** The ambient score stays silent while the midnight song plays. */
-  updateMusicLevel() {
-    if (!this.ctx) return;
-    const on = this.playing && !this.songOn;
-    this.music.gain.cancelScheduledValues(this.ctx.currentTime);
-    this.music.gain.setTargetAtTime(on ? 1 : 0, this.ctx.currentTime, on ? .8 : .3);
+  startSong({ fallback = false } = {}) {
+    this.setPlaying(true);
+    this.song.muted = this.muted;
+    this.song.play().catch((err) => {
+      // Blocked: the next click or key starts it. File missing: use the fanfare.
+      if (err.name !== 'NotSupportedError') return;
+      this.setPlaying(false);
+      if (fallback) this.fanfare();
+    });
   }
-
-  /* Midnight song ---------------------------------------------------------- */
 
   /** Safari needs a silent play during a gesture before it allows a later one. */
   primeSong() {
-    if (this.songOn) {                                  // autoplay was blocked: start now
-      if (this.song.paused && !this.song.ended) this.song.play().catch(() => {});
+    if (this.playing) {                                 // autoplay was blocked: start now
+      if (this.song.paused) this.song.play().catch(() => {});
       return;
     }
     if (this.primed) return;
     this.primed = true;
     this.song.muted = true;
     this.song.play().catch(() => {}).then(() => {
-      if (!this.songOn) { this.song.pause(); this.song.currentTime = 0; }
+      if (!this.playing) { this.song.pause(); this.song.currentTime = 0; }
       this.song.muted = this.muted;
     });
   }
 
-  playSong() {
-    this.songOn = true;
-    this.updateMusicLevel();
-    this.song.muted = this.muted;
+  /** Midnight: the song starts again from the beginning. */
+  celebrate() {
+    this.resumeAfter = this.playing;
+    this.song.loop = this.playing;
     this.song.currentTime = 0;
-    this.song.onended = () => { this.songOn = false; this.updateMusicLevel(); };
-    this.song.play().catch((err) => {
-      // Blocked: the next click or key starts it. File missing: use the fanfare.
-      if (err.name === 'NotSupportedError') { this.songOn = false; this.updateMusicLevel(); this.fanfare(); }
-    });
+    this.startSong({ fallback: true });
   }
 
-  stopSong() {
-    this.songOn = false;
+  /** Afterwards it keeps going only if the music button had started it. */
+  endCelebration() {
+    if (this.resumeAfter) return;
+    this.setPlaying(false);
     this.song.pause();
     this.song.currentTime = 0;
-    this.updateMusicLevel();
-  }
-
-  playChord() {
-    const chords = [[45, 52, 57, 60, 64, 71], [41, 48, 57, 60, 64, 67], [48, 55, 60, 64, 67, 74], [43, 50, 59, 62, 66, 69]];
-    const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
-    const notes = chords[this.chord++ % chords.length];
-    notes.forEach((m, i) => {
-      for (const detune of [-6, 6]) this.tone(hz(m), { attack: 3, hold: 3, release: 5, gain: i ? .022 : .045, type: i < 2 ? 'triangle' : 'sine', out: this.music, detune });
-    });
-    for (let i = 0; i < 5; i++) {
-      this.tone(hz(pick(notes.slice(2)) + 12), { at: 1 + i * 1.5 + rand(0, .5), attack: .02, release: 2.6, gain: .022, out: this.music });
-    }
-    this.timer = setTimeout(() => this.playChord(), 8000);
   }
 
   /* One-shot sounds -------------------------------------------------------- */
@@ -1343,17 +1335,132 @@ const celebration = {
     $('#celebrationClose').focus({ preventScroll: true });
     sky.targetSpeed = 9;
     fx.startShow();
-    audio.playSong();
+    audio.celebrate();
+    film.schedule(preview);
   },
 
   stop() {
+    film.stop({ resume: false });
     this.root.hidden = true;
     document.body.classList.remove('celebrating');
     this.behind.forEach((el) => { el.inert = false; });
     this.returnFocus?.focus?.({ preventScroll: true });
     sky.targetSpeed = 1;
     fx.stopShow();
-    audio.stopSong();
+    audio.endCelebration();
+  },
+};
+
+/* 2026 memories film: tape, photos beside credits, closing card */
+const FILM = {
+  folder: 'memories/',        // 1.jpg, 2.jpg, 3.jpg … (jpg, jpeg, png or webp, no gaps)
+  max: 80,
+  startAfter: 5 * SECOND,     // fireworks first, then the film
+  tape: 5.2 * SECOND,
+  roll: 16 * SECOND,          // credits; longer only if there are many photos
+  photo: .45 * SECOND,        // time per photo
+  end: 3 * SECOND,
+};
+
+const film = {
+  root: $('#film'),
+  photos: [],
+  timers: [],
+
+  /** Finds the numbered photos; a web page cannot list a folder by itself. */
+  async load() {
+    const probe = (src) => new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(src);
+      img.onerror = reject;
+      img.src = src;
+    });
+    for (let n = 1; n <= FILM.max; n++) {
+      const found = await Promise.any(['jpg', 'jpeg', 'png', 'webp', 'JPG', 'PNG'].map((ext) => probe(`${FILM.folder}${n}.${ext}`))).catch(() => null);
+      if (!found) break;
+      this.photos.push(found);
+    }
+  },
+
+  later(fn, ms) { this.timers.push(setTimeout(fn, ms)); },
+  clear() {
+    this.timers.forEach(clearTimeout);
+    this.timers = [];
+    clearInterval(this.cutter);
+    if (this.rolling) { this.rolling.onfinish = null; this.rolling.cancel(); this.rolling = null; }
+  },
+
+  /** Without photos, only the preview shows the film, using coloured cards. */
+  schedule(preview) {
+    this.clear();
+    const available = preview || this.photos.length > 0;
+    $('#filmBtn').hidden = !available;
+    if (available) this.later(() => this.start(), FILM.startAfter);
+  },
+
+  buildPhotos() {
+    const figure = (...children) => { const el = document.createElement('figure'); el.append(...children); return el; };
+    const image = (src, cls) => Object.assign(new Image(), { src, className: cls, alt: '' });
+    const slides = this.photos.length
+      ? this.photos.map((src) => figure(image(src, 'fill'), image(src, '')))
+      : Array.from({ length: 16 }, (_, i) => {
+        const el = figure(`Photo ${i + 1}`);
+        el.style.background = `hsl(${i * 67 % 360} 32% 40%)`;
+        return el;
+      });
+    $('#filmPhotos').replaceChildren(...slides);
+    return slides;
+  },
+
+  start() {
+    this.clear();
+    this.slides = this.buildPhotos();
+    this.root.hidden = false;
+    document.body.classList.add('film-on');
+    celebration.root.inert = true;
+    $('#filmSkip').focus({ preventScroll: true });
+    fx.stopShow();
+    if (REDUCED) return this.roll();
+    this.root.dataset.phase = 'tape';
+    this.later(() => this.roll(), FILM.tape);
+  },
+
+  roll() {
+    this.root.dataset.phase = 'roll';
+    const { slides } = this;
+    let i = 0;
+    slides[0].classList.add('is-on');
+    // Every photo is seen at least once; a small set simply repeats.
+    const duration = Math.max(FILM.roll, slides.length * FILM.photo);
+    this.cutter = setInterval(() => {
+      slides[i].classList.remove('is-on');
+      i = (i + 1) % slides.length;
+      slides[i].classList.add('is-on');
+    }, REDUCED ? 4 * SECOND : FILM.photo);
+    if (REDUCED) return;                                // credits scroll by hand, Skip closes
+    const box = $('#filmCredits'), list = $('.credits-list', box);
+    this.rolling = list.animate(
+      [{ transform: `translateY(${box.clientHeight}px)` }, { transform: `translateY(${-list.offsetHeight}px)` }],
+      { duration, fill: 'both' },
+    );
+    this.rolling.onfinish = () => {
+      clearInterval(this.cutter);
+      this.root.dataset.phase = 'end';
+      this.later(() => this.stop(), FILM.end);
+    };
+  },
+
+  /** Back to the celebration, or away from both when that closes too. */
+  stop({ resume = true } = {}) {
+    this.clear();
+    if (this.root.hidden) return;
+    this.root.hidden = true;
+    delete this.root.dataset.phase;
+    document.body.classList.remove('film-on');
+    celebration.root.inert = false;
+    if (!resume) return;
+    $('#celebrationClose').focus({ preventScroll: true });
+    fx.startShow();
   },
 };
 
@@ -1391,10 +1498,9 @@ function setMuted(muted) {
 }
 
 function bindControls() {
-  $('#musicBtn').addEventListener('click', (e) => {
-    const playing = audio.toggleMusic();
-    if (playing && audio.muted) setMuted(false);
-    setButton(e.currentTarget, { icon: playing ? 'fa-pause' : 'fa-music', label: playing ? 'Pause music' : 'Play music', pressed: playing });
+  audio.onMusicChange = (on) => setButton($('#musicBtn'), { icon: on ? 'fa-pause' : 'fa-music', label: on ? 'Pause music' : 'Play music', pressed: on });
+  $('#musicBtn').addEventListener('click', () => {
+    if (audio.toggleMusic() && audio.muted) setMuted(false);
   });
   $('#muteBtn').addEventListener('click', () => setMuted(!audio.muted));
   $('#sceneBtn').addEventListener('click', () => { $('#sceneName').textContent = sky.nextScene(); });
@@ -1409,10 +1515,15 @@ function bindControls() {
 
   $('#previewBtn').addEventListener('click', () => { audio.unlock(); celebration.start({ preview: !countdown.finished }); });
   $('#celebrationClose').addEventListener('click', () => celebration.stop());
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !celebration.root.hidden) celebration.stop(); });
+  document.addEventListener('keydown', (e) => { 
+    if (e.key !== 'Escape' || celebration.root.hidden) return;
+    if (film.root.hidden) celebration.stop(); else film.stop();
+  });
+  $('#filmBtn').addEventListener('click', () => film.start());
+  $('#filmSkip').addEventListener('click', () => film.stop());
 
   // The first interaction anywhere allows the midnight sound to play later.
-  for (const type of ['pointerup', 'keydown']) addEventListener(type, () => audio.unlock(), { once: true });
+  for (const type of ['pointerup', 'keydown']) addEventListener(type, (e) => { if (!e.target.closest?.('#musicBtn')) audio.unlock(); }, { once: true });
 
   addEventListener('pointermove', (e) => {
     if (REDUCED) return;
@@ -1469,6 +1580,7 @@ function startLoop() {
 $('#timezone').textContent = Intl.DateTimeFormat().resolvedOptions().timeZone.split('/').pop().replace(/_/g, ' ');
 $('#sceneName').textContent = sky.scene.name;
 bindControls();
+film.load();
 countdown.run();
 if (REDUCED) sky.draw(0);
 startLoop();
