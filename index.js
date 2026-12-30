@@ -682,10 +682,9 @@ class Sky {
   }
 }
 
-/* 4. Effects: cursor stars, fireworks, confetti --------------------------- */
+/* 4. Effects: cursor stars and fireworks ------------------------------------ */
 
 const FIREWORK_COLORS = [[255, 203, 125], [255, 160, 80], [176, 124, 255], [255, 122, 200], [120, 180, 255], [255, 240, 214], [130, 240, 214]];
-const CONFETTI_COLORS = ['#ffcb7d', '#fff1cf', '#9b7bff', '#ff7ac8', '#6fc6ff', '#ff9d4d'];
 
 /* Colour along a trail, from the burst's centre to its tips */
 const TRAIL_PALETTES = [
@@ -700,24 +699,233 @@ const TRAIL_PALETTES = [
 const GOLD_TRAIL = [[255, 140, 50], [255, 180, 92], [255, 200, 124]];
 const PINK_TIP = [255, 50, 180], BLUE_TIP = [105, 115, 255], VIOLET_TIP = [200, 80, 255];
 
-/* The opening picture. x, y: 0..1 of the screen; r: ray length, relative to screen size */
+/* Colours that real firework salts burn with */
+const FLAME = { red: [255, 52, 38], green: [70, 255, 105], blue: [82, 112, 255], gold: [255, 176, 72], violet: [190, 84, 255], silver: [255, 238, 220] };
+
+/* Kinds of shell. streak: seconds of light trailing each star; sparks: how many it sheds; tail: seconds they glow */
+const SHELLS = {
+  peony: { stars: 230, streak: .2, sparks: 14, tail: .34, life: 2.4, drag: 2, fall: .32, head: 13, core: true },
+  chrysanthemum: { stars: 210, streak: .62, sparks: 60, tail: .95, life: 2.8, drag: 1.7, fall: .3, head: 10 },
+  willow: { stars: 170, streak: 1.25, sparks: 90, tail: 2.1, life: 4.4, drag: 1.6, fall: .42, head: 7, flame: 'gold' },
+  palm: { stars: 28, streak: .85, sparks: 170, tail: 1.5, life: 3.1, drag: 1.6, fall: .42, head: 15, flame: 'gold', thick: 1.9 },
+  crackle: { stars: 190, streak: .3, sparks: 40, tail: .6, life: 3, drag: 1.9, fall: .3, head: 11, glitter: true },
+  ring: { stars: 90, streak: .26, sparks: 24, tail: .5, life: 2.3, drag: 1.9, fall: .3, head: 12, flat: true },
+};
+
+/* The first shells at midnight. x, y: 0..1 of the screen; r: size relative to the screen */
 const OPENING = [
-  { at: .1, x: .447, y: .4, type: 'grand', r: .37 },
-  { at: .5, x: .62, y: .69, type: 'star', r: .115, palette: [[255, 196, 120], [255, 206, 124], [255, 176, 80]] },
-  { at: .65, x: .177, y: .88, type: 'star', r: .11, palette: [[255, 170, 40], [255, 176, 40], [255, 146, 20]] },
-  { at: .8, x: .845, y: .89, type: 'star', r: .145, palette: [[255, 180, 70], [255, 190, 70], [250, 190, 60]] },
-  { at: .35, x: .3, y: .75, type: 'star', r: .115, palette: [[255, 100, 50], [255, 150, 90], [255, 180, 120]] },
-  { at: .3, x: .07, y: .76, type: 'dots', r: .15, color: [255, 70, 40] },
-  { at: .55, x: .91, y: .66, type: 'dots', r: .125, color: [165, 85, 255] },
-  { at: 1, x: .545, y: 1.01, type: 'star', r: .1, palette: [[90, 60, 255], [130, 110, 255], [190, 150, 255]] },
-  { at: 1.1, x: .31, y: 1.02, type: 'star', r: .065, palette: [[20, 150, 60], [70, 220, 100], [130, 255, 140]] },
-  { at: 1.05, x: .69, y: 1.01, type: 'star', r: .08, palette: [[230, 20, 60], [255, 60, 90], [255, 110, 130]] },
+  { at: .1, x: .46, y: .36, type: 'willow', r: .3 },
+  { at: .45, x: .17, y: .3, type: 'chrysanthemum', r: .19, flame: 'red' },
+  { at: .8, x: .82, y: .26, type: 'peony', r: .19, flame: 'blue' },
+  { at: 1.15, x: .31, y: .62, type: 'crackle', r: .13, flame: 'silver' },
+  { at: 1.4, x: .7, y: .58, type: 'chrysanthemum', r: .17, flame: 'gold' },
+  { at: 1.8, x: .09, y: .58, type: 'peony', r: .14, flame: 'green' },
+  { at: 2.1, x: .92, y: .55, type: 'palm', r: .17 },
+  { at: 2.5, x: .55, y: .2, type: 'peony', r: .16, flame: 'violet' },
 ];
 const EXPOSURE = 3.4;         // seconds the opening's light builds up before it fades
 
 const PHONE = innerWidth < 768;
 const TRAIL_STEPS = PHONE ? 8 : 13, MAX_BURSTS = PHONE ? 11 : 16;
 const DRAG = 1.35;
+const STREAK_STEPS = 16;      // pieces in each streak of light
+
+/**
+ * Draws shells with WebGL. Every star and spark is computed in the vertex shader
+ * from the shell's age, so thousands of them cost almost no JavaScript time.
+ */
+class ShellRenderer {
+  constructor(gl) {
+    this.gl = gl;
+    this.list = [];
+    const compile = (type, source) => {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+      return shader;
+    };
+    const names = ['screen', 'origin', 'wind', 'dpr', 'age', 'life', 'drag', 'fall', 'radius', 'tail', 'sparks', 'head', 'glitter', 'thick', 'streak', 'flame', 'flameLater'];
+    const link = (vertex, fragment) => {
+      const program = gl.createProgram();
+      gl.attachShader(program, compile(gl.VERTEX_SHADER, vertex));
+      gl.attachShader(program, compile(gl.FRAGMENT_SHADER, fragment));
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+      return { program, at: Object.fromEntries(names.map((name) => [name, gl.getUniformLocation(program, name)])) };
+    };
+    const common = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec4 star;            // velocity x, y, z and a random seed
+      uniform vec2 screen, origin, wind;
+      uniform float dpr, age, life, drag, fall, radius, tail, sparks, head, glitter, thick, streak;
+      uniform vec3 flame, flameLater;
+      float hash(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
+      float lifespan() { return life * (.72 + .38 * hash(star.w + .13)); }
+      vec3 travel(float t) {                        // air drag plus gravity
+        float reach = (1. - exp(-drag * t)) / drag;
+        vec3 p = star.xyz * reach;
+        p.y += fall * (t - reach) / drag;
+        p.xy += wind * t;
+        return p;
+      }
+      float nearness(vec3 p) { return 1. + .2 * clamp(p.z / radius, -1., 1.); }
+      vec3 burning(float t, float span) {           // white-hot at first, then the salt's colour
+        return mix(mix(flame, flameLater, smoothstep(.4, .6, t / span)), vec3(1., .93, .8), exp(-t * 5.) * .85);
+      }`;
+
+    // The streak of light behind each star: a soft ribbon along its true path
+    this.streaks = link(`${common}
+      out vec3 color;
+      out float side;
+      void main() {
+        float span = lifespan(), back = float(gl_VertexID / 2) / ${STREAK_STEPS - 1}.;
+        side = gl_VertexID % 2 == 0 ? -1. : 1.;
+        float t = clamp(age - back * streak, 0., span);
+        vec3 p = travel(t);
+        float depth = nearness(p);
+        vec2 along = travel(t + .012).xy - travel(max(0., t - .012)).xy;
+        vec2 across = vec2(-along.y, along.x) / max(length(along), .0001);
+        float left = 1. - back, alive = (1. - smoothstep(.6, 1., t / span)) * (1. - smoothstep(span, span + streak, age));
+        color = mix(vec3(1., .4, .12), burning(t, span), left) * pow(left, 1.5) * alive * mix(.6, 1.1, depth - .4) * 1.15;
+        vec2 at = origin + p.xy * depth + across * side * (1. + 1.5 * left) * thick * depth;
+        gl_Position = vec4(at.x / screen.x * 2. - 1., 1. - at.y / screen.y * 2., 0., 1.);
+      }`, `#version 300 es
+      precision highp float;
+      in vec3 color;
+      in float side;
+      out vec4 pixel;
+      void main() {
+        vec3 light = color * exp(-side * side * 3.5);
+        pixel = vec4(light, min(1., max(light.r, max(light.g, light.b))));
+      }`);
+
+    // The burning stars and the sparks they shed
+    this.points = link(`${common}
+      out vec3 color;
+      out float hot;
+      void main() {
+        float seed = star.w, n = float(gl_VertexID), span = lifespan();
+        gl_Position = vec4(2., 2., 0., 1.);
+        gl_PointSize = 0.;
+        color = vec3(0.);
+        hot = 0.;
+        vec3 p;
+        float size;
+        if (gl_VertexID == 0) {                     // the burning star itself
+          if (age > span) return;
+          float t = age / span, fade = 1. - smoothstep(.62, 1., t);
+          float flicker = .85 + .15 * sin(age * (28. + 40. * hash(seed + .7)) + seed * 99.);
+          if (glitter > .5 && t > .45) { flicker = pow(max(0., sin(age * (18. + 16. * hash(seed + .4)) + seed * 80.)), 6.) * 2.8; fade = 1. - smoothstep(.85, 1., t); }
+          p = travel(age);
+          color = burning(age, span) * fade * flicker * 1.7;
+          hot = fade * min(flicker, 1.);
+          size = head * (.55 + .45 * fade);
+        } else {                                    // a spark it shed on the way, now falling and cooling
+          float a = hash(seed + n * .0137), b = hash(seed * 1.7 + n * .0291), c = hash(seed * 2.3 + n * .0173);
+          float shed = -log(1. - (n - a) / sparks * (1. - exp(-drag * span))) / drag;
+          float old = age - shed, burn = tail * (.3 + 1.4 * b * b);
+          if (old < 0. || old > burn || shed > span) return;
+          float left = 1. - old / burn;
+          p = travel(shed);
+          p.xy += wind * old + star.xy * exp(-drag * shed) * .07 * old;
+          p.xy += vec2(a - .5, c - .5) * radius * .11 * old;
+          p.y += fall * .3 * old * old;
+          float flicker = .7 + .4 * sin(age * (14. + 22. * a) + b * 60.);
+          vec3 fresh = mix(flame, vec3(1., .9, .72), exp(-shed * 5.) * .8);
+          color = mix(vec3(1., .42, .12), fresh, left * left) * left * flicker * (.45 + .55 * c) * 1.5;
+          size = 2.4 + 2.2 * c * left;
+        }
+        float depth = nearness(p);
+        color *= mix(.65, 1.1, depth - .4);
+        vec2 at = (origin + p.xy * depth) / screen * 2. - 1.;
+        gl_Position = vec4(at.x, -at.y, 0., 1.);
+        gl_PointSize = size * depth * dpr;
+      }`, `#version 300 es
+      precision highp float;
+      in vec3 color;
+      in float hot;
+      out vec4 pixel;
+      void main() {
+        float d = length(gl_PointCoord - .5) * 2.;
+        if (d > 1.) discard;
+        vec3 light = color * (exp(-d * d * 5.) - .0067) + vec3(1., .96, .9) * hot * smoothstep(.3, 0., d);
+        pixel = vec4(light, min(1., max(light.r, max(light.g, light.b))));
+      }`);
+  }
+
+  add(x, y, radius, kind, flame, flameLater) {
+    const { gl } = this, few = PHONE ? .65 : 1, speed = radius * kind.drag;
+    const count = Math.round(kind.stars * few * clamp(radius / 170, .5, 1.25)), stars = [];
+    const tilt = rand(.25, 1.2), turn = rand(0, TAU), squash = rand(.93, 1.05);
+    for (let i = 0; i < count; i++) {
+      let dx, dy, dz;
+      if (kind.flat) {                                  // a hoop seen at an angle
+        const a = i / count * TAU, u = Math.cos(a), v = Math.sin(a) * Math.cos(tilt);
+        dx = u * Math.cos(turn) - v * Math.sin(turn); dy = u * Math.sin(turn) + v * Math.cos(turn); dz = Math.sin(a) * Math.sin(tilt);
+      } else {                                          // evenly over a ball, never perfectly
+        dz = 1 - 2 * (i + Math.random()) / count;
+        const a = i * 2.39996 + rand(-.25, .25), flat = Math.sqrt(1 - dz * dz);
+        dx = Math.cos(a) * flat; dy = Math.sin(a) * flat;
+      }
+      const v = speed * (kind.core && i % 4 === 0 ? rand(.36, .46) : rand(.88, 1.05));
+      stars.push(dx * v, dy * v * squash, dz * v, Math.random());
+    }
+    const vao = gl.createVertexArray(), buffer = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(stars), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(0, 1);
+    this.list.push({ x, y, radius, kind, flame, flameLater, vao, buffer, count, age: 0, sparks: Math.round(kind.sparks * few), wind: [rand(4, 16), rand(-8, 4)] });
+    if (this.list.length > MAX_BURSTS) this.drop(this.list.shift());
+  }
+
+  drop({ vao, buffer }) { this.gl.deleteVertexArray(vao); this.gl.deleteBuffer(buffer); }
+
+  clear() { this.list.forEach((s) => this.drop(s)); this.list = []; }
+
+  draw(dt, w, h, dpr) {
+    const { gl } = this;
+    gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    this.list = this.list.filter((s) => {
+      s.age += dt;
+      if (s.age < s.kind.life * 1.1 + Math.max(s.kind.tail * 1.7, s.kind.streak)) return true;
+      this.drop(s);
+      return false;
+    });
+    if (!this.list.length) return;
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);                       // light adds up
+    for (const layer of [this.streaks, this.points]) {
+      const { at } = layer;
+      gl.useProgram(layer.program);
+      gl.uniform2f(at.screen, w, h);
+      gl.uniform1f(at.dpr, dpr);
+      for (const s of this.list) {
+        const { kind } = s;
+        gl.uniform2f(at.origin, s.x, s.y);
+        gl.uniform2f(at.wind, ...s.wind);
+        gl.uniform1f(at.age, s.age);
+        gl.uniform1f(at.fall, kind.fall * s.radius);
+        gl.uniform1f(at.radius, s.radius);
+        gl.uniform1f(at.sparks, s.sparks);
+        gl.uniform1f(at.glitter, kind.glitter ? 1 : 0);
+        gl.uniform1f(at.thick, kind.thick ?? 1);
+        for (const name of ['life', 'drag', 'tail', 'head', 'streak']) gl.uniform1f(at[name], kind[name]);
+        gl.uniform3f(at.flame, ...s.flame.map((c) => c / 255));
+        gl.uniform3f(at.flameLater, ...s.flameLater.map((c) => c / 255));
+        gl.bindVertexArray(s.vao);
+        if (layer === this.streaks) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, STREAK_STEPS * 2, s.count);
+        else gl.drawArraysInstanced(gl.POINTS, 0, s.sparks, s.count);
+      }
+    }
+    gl.bindVertexArray(null);
+  }
+}
 
 class Effects {
   constructor(canvas) {
@@ -728,14 +936,23 @@ class Effects {
     this.glow = canvas.cloneNode();
     this.glow.id = 'fxGlow';
     canvas.after(this.glow);          // above the smoke, so burst centres stay white-hot
-    this.glowCtx = this.glow.getContext('2d');
+    this.shells = null;
+    this.quality = 1;            // lowered by the main loop if frames stay slow
+    const gl = this.glow.getContext('webgl2', { antialias: false });
+    if (gl) try { this.shells = new ShellRenderer(gl); } catch (err) { console.warn('Simple fireworks:', err); }
+    if (gl && !this.shells) {                           // a canvas keeps its first context type
+      const plain = canvas.cloneNode();
+      plain.id = 'fxGlow';
+      this.glow.replaceWith(plain);
+      this.glow = plain;
+    }
+    this.glowCtx = this.shells ? null : this.glow.getContext('2d');   // simpler drawing without WebGL
     this.glowLeft = 0;           // seconds until the layer is completely dark
     this.fadeClock = 0;
     this.trail = [];
     this.rockets = [];
     this.bursts = [];
     this.flashes = [];
-    this.confetti = [];
     this.onExplode = () => {};
     this.dirty = false;
     this.show = null;
@@ -748,8 +965,13 @@ class Effects {
     this.h = innerHeight;
     this.canvas.width = this.w * this.dpr;
     this.canvas.height = this.h * this.dpr;
-    this.glow.width = this.w;
-    this.glow.height = this.h;
+    this.setSharpness();
+  }
+
+  setSharpness() {
+    this.sharp = this.shells ? this.dpr * this.quality : 1;
+    this.glow.width = this.w * this.sharp;
+    this.glow.height = this.h * this.sharp;
   }
 
   /* Cursor ---------------------------------------------------------------- */
@@ -767,8 +989,19 @@ class Effects {
     this.rockets.push({ x, y: this.h, vx: rand(-35, 35), vy: -Math.sqrt(2 * gravity * rise), g: gravity, burst });
   }
 
-  explode(x, y, { color = pick(FIREWORK_COLORS), type, r = rand(.13, .24), scale = 1, palette = pick(TRAIL_PALETTES) } = {}) {
-    type ??= pick(['grand', 'grand', 'star', 'star', 'willow', 'dots', 'ring']);
+  explode(x, y, { type = pick(['peony', 'peony', 'chrysanthemum', 'chrysanthemum', 'willow', 'palm', 'crackle', 'ring']), r = mix(.07, .26, Math.random()), scale = 1, flame } = {}) {
+    const kind = SHELLS[type], names = Object.keys(FLAME);
+    const color = FLAME[flame ?? kind.flame ?? pick(names)];
+    if (this.shells) {
+      const size = r * scale * this.unit * 1.3;
+      this.shells.add(x, y, size, kind, color, kind.flame || Math.random() < .6 ? color : FLAME[pick(names)]);
+      this.flash(x, y, size, color);
+      this.onExplode(x / this.w, r * scale);
+      return;
+    }
+    // Without WebGL: flat bursts drawn with lines
+    type = { peony: 'dots', chrysanthemum: 'star', willow: 'willow', palm: 'grand', crackle: 'star', ring: 'ring' }[type];
+    const palette = pick(TRAIL_PALETTES);
     const radius = r * scale * this.unit * 1.3, speed = radius * DRAG;     // drag stops a ray after speed / DRAG
     const solid = [color, color, color];
 
@@ -785,16 +1018,21 @@ class Effects {
       this.addBurst(x, y, { rays: 60, speed: speed * .65, shell: .3, palette, life: 1.9, g: radius * .2 });
     }
     this.flash(x, y, radius, palette[0]);
-    this.onExplode(x / this.w);
+    this.onExplode(x / this.w, r * scale);
   }
 
-  /** A quick flash plus violet smoke that hangs in the air. */
+  /** The break: a white flash that lights the sky, then thin smoke drifting off. */
   flash(x, y, radius, color) {
-    this.flashes.push({ x, y, life: 1, decay: 1.6, alpha: .7, r: radius * .95, sprite: glowSprite(color) });
-    this.flashes.push({
-      x: x + rand(-.4, .4) * radius, y: y + rand(-.3, .3) * radius, life: 1, decay: .22, alpha: .55, r: radius * rand(.7, 1),
-      sprite: smokeSprite(pick([[190, 40, 220], [120, 40, 230], [230, 60, 150]])),
-    });
+    const blaze = { x, y, vx: 0, vy: 0, grow: 0 }, white = glowSprite([255, 236, 208]);
+    this.flashes.push({ ...blaze, life: 1, decay: 5, alpha: .95, r: radius * .5, sprite: white });
+    this.flashes.push({ ...blaze, life: 1, decay: 1.5, alpha: .2, r: radius * 2.6, sprite: glowSprite(color) });
+    const warm = color[0] > color[2];
+    for (let i = 0; i < 3; i++) {
+      this.flashes.push({
+        x: x + rand(-.4, .4) * radius, y: y + rand(-.35, .35) * radius, vx: rand(6, 20), vy: rand(-8, 6), grow: radius * .07,
+        life: 1, decay: rand(.2, .32), alpha: .13, r: radius * rand(.45, .75), sprite: smokeSprite(warm ? [150, 112, 92] : [104, 106, 140]),
+      });
+    }
   }
 
   /** `shell` 1 puts every ray on the rim; lower values fill the inside. */
@@ -823,28 +1061,14 @@ class Effects {
 
   get unit() { return Math.sqrt(this.w * this.h); }
 
-  /* Confetti -------------------------------------------------------------- */
-  popConfetti(count = 90) {
-    if (innerWidth < 768) count = Math.round(count * .55);
-    for (let i = 0; i < count; i++) {
-      const left = i % 2 === 0, a = rand(.75, 1.35), v = rand(.65, 1.35) * Math.min(this.h, 1000);
-      this.addConfetti(left ? -10 : this.w + 10, this.h * .85, Math.cos(a) * v * (left ? 1 : -1), -Math.sin(a) * v);
-    }
-  }
-
-  addConfetti(x, y, vx, vy) {
-    if (this.confetti.length > 260) return;
-    this.confetti.push({ x, y, vx, vy, w: rand(5, 10), h: rand(8, 15), rot: rand(0, TAU), vr: rand(-6, 6), flip: rand(0, TAU), vf: rand(4, 10), color: pick(CONFETTI_COLORS) });
-  }
-
   /* Show control ---------------------------------------------------------- */
   startShow() {
     this.stopShow();
     if (REDUCED) return;
     this.bursts.length = 0;
-    this.glowCtx.clearRect(0, 0, this.w, this.h);
-    this.show = { time: 0, nextRocket: EXPOSURE - .6, nextConfetti: 2, opening: [...OPENING] };
-    this.popConfetti(130);
+    this.shells?.clear();
+    this.glowCtx?.clearRect(0, 0, this.w, this.h);
+    this.show = { time: 0, nextRocket: .5, opening: [...OPENING] };
   }
 
   stopShow() {
@@ -857,7 +1081,6 @@ class Effects {
     const s = this.show;
     s.time += dt;
     s.nextRocket -= dt;
-    s.nextConfetti -= dt;
 
     // First the full picture, then steady fireworks that calm down after a while
     while (s.opening[0]?.at <= s.time) {
@@ -866,19 +1089,15 @@ class Effects {
     }
     if (s.nextRocket <= 0) {
       this.launch();
-      s.nextRocket = s.time < 28 ? rand(.45, .95) : rand(1.1, 2.4);
+      if (s.time < 28 && Math.random() < .25) this.launch();      // sometimes a pair
+      s.nextRocket = s.time < 28 ? rand(.35, .85) : rand(.9, 2);
     }
-    if (s.nextConfetti <= 0) {
-      if (s.time < 28) this.popConfetti(60);
-      s.nextConfetti = 6;
-    }
-    if (Math.random() < dt * (s.time < 28 ? 14 : 6)) this.addConfetti(rand(0, this.w), -20, rand(-30, 30), rand(40, 120));
   }
 
   /* Frame ----------------------------------------------------------------- */
   frame(dt) {
     if (this.show) this.runShow(dt);
-    const busy = this.trail.length || this.rockets.length || this.bursts.length || this.glowLeft > 0 || this.flashes.length || this.confetti.length;
+    const busy = this.trail.length || this.rockets.length || this.bursts.length || this.shells?.list.length || this.glowLeft > 0 || this.flashes.length;
     if (!busy && !this.dirty) return;                 // nothing on screen: no work
     const { ctx } = this;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -888,10 +1107,9 @@ class Effects {
     ctx.globalCompositeOperation = 'lighter';
     this.drawFlashes(dt);
     this.drawRockets(dt);
-    this.drawBursts(dt);
+    if (this.shells) this.shells.draw(dt, this.w, this.h, this.sharp); else this.drawBursts(dt);
     this.drawTrail(dt);
     ctx.globalCompositeOperation = 'source-over';
-    this.drawConfetti(dt);
     ctx.globalAlpha = 1;
   }
 
@@ -920,18 +1138,26 @@ class Effects {
       r.vy += r.g * dt; r.x += r.vx * dt; r.y += r.vy * dt;
       if (r.vy >= -25) { this.explode(r.x, r.y, r.burst); continue; }
       flying.push(r);
-      // Comet tail: a tapering streak with loose glints falling off it
-      ctx.strokeStyle = '#ffc878';
-      for (let i = 0; i < 9; i++) {
-        const near = 1 - i / 9, a = i * .022, b = a + .022;
-        ctx.globalAlpha = near * near * .95;
-        ctx.lineWidth = .8 + near * 2.6;
-        ctx.beginPath(); ctx.moveTo(r.x - r.vx * a, r.y - r.vy * a); ctx.lineTo(r.x - r.vx * b, r.y - r.vy * b); ctx.stroke();
-        ctx.fillStyle = '#fff0c4';
-        ctx.fillRect(r.x - r.vx * b + rand(-5, 5) * (1.3 - near), r.y - r.vy * b + rand(-4, 4), 1.6, 1.6);
+      // A small ember climbing on a tapering streak, dropping a few sparks
+      const back = (t) => [r.x - r.vx * t, r.y - r.vy * t + (r.g * t * t) / 2];
+      ctx.strokeStyle = '#ffb868';
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 12; i++) {
+        const near = 1 - i / 12;
+        ctx.globalAlpha = near * near * .8;
+        ctx.lineWidth = .5 + near * 1.7;
+        ctx.beginPath(); ctx.moveTo(...back(i * .022)); ctx.lineTo(...back((i + 1) * .022)); ctx.stroke();
       }
-      ctx.globalAlpha = 1;
-      ctx.drawImage(glowSprite([255, 226, 170]), r.x - 13, r.y - 13, 26, 26);
+      r.sparks = (r.sparks ?? []).filter((p) => (p.life -= dt * 2) > 0);
+      if (r.sparks.length < 26) r.sparks.push({ x: r.x, y: r.y, vx: rand(-14, 14), vy: rand(0, 50), life: rand(.5, 1) });
+      ctx.fillStyle = '#ffc27a';
+      for (const p of r.sparks) {
+        p.x += p.vx * dt; p.y += p.vy * dt;
+        ctx.globalAlpha = p.life * .8;
+        ctx.fillRect(p.x, p.y, 1.4, 1.4);
+      }
+      ctx.globalAlpha = .9;
+      ctx.drawImage(glowSprite([255, 214, 150]), r.x - 8, r.y - 8, 16, 16);
     }
     this.rockets = flying;
   }
@@ -1012,29 +1238,19 @@ class Effects {
   drawFlashes(dt) {
     this.flashes = this.flashes.filter((f) => (f.life -= dt * f.decay) > 0);
     for (const f of this.flashes) {
+      f.x += f.vx * dt; f.y += f.vy * dt; f.r += f.grow * dt;
       this.ctx.globalAlpha = f.life * f.alpha;
       this.ctx.drawImage(f.sprite, f.x - f.r, f.y - f.r, f.r * 2, f.r * 2);
     }
   }
-
-  drawConfetti(dt) {
-    const { ctx } = this, drag = Math.exp(-1.25 * dt);
-    this.confetti = this.confetti.filter((c) => c.y < this.h + 30);
-    ctx.globalAlpha = .92;
-    for (const c of this.confetti) {
-      c.vx *= drag; c.vy = c.vy * drag + 230 * dt;
-      c.flip += c.vf * dt; c.rot += c.vr * dt * .5;
-      c.x += (c.vx + Math.sin(c.flip * .5) * 30) * dt; c.y += c.vy * dt;
-      const cos = Math.cos(c.rot) * this.dpr, sin = Math.sin(c.rot) * this.dpr, flip = Math.cos(c.flip);
-      ctx.setTransform(cos, sin, -sin * flip, cos * flip, c.x * this.dpr, c.y * this.dpr);
-      ctx.fillStyle = c.color;
-      ctx.fillRect(-c.w / 2, -c.h / 2, c.w, c.h);
-    }
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-  }
 }
 
-/* 5. Audio: one song file, plus effects synthesised with Web Audio -------- */
+/* 5. Audio: the song, real fireworks, and synthesised effects ----------- */
+
+const SONG_FADE = 1.5;       // seconds of fade-out at the end of the song
+const FIREWORKS_GAIN = .6;   // loudness of the bangs next to the song
+// Seconds in fireworks.m4a where one clean bang stands alone
+const BANGS = [24.32, 27.51, 29.37, 30.06, 33.09, 36.48, 42.2, 44.38, 48.84, 55.67, 58.4];
 
 class AudioEngine {
   constructor() {
@@ -1045,7 +1261,15 @@ class AudioEngine {
     this.onMusicChange = () => {};
     this.lastBoom = 0;
     this.song = $('#newYearSong');
+    this.bangs = [];
+    // Opened as a file, the page may not read the recording: bangs are then synthesised.
+    this.recording = fetch('fireworks.m4a').then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
     this.primed = false;
+    this.song.addEventListener('play', () => {
+      clearInterval(this.songClock);
+      this.songClock = setInterval(() => this.fadeSong(), 40);
+    });
+    this.song.addEventListener('pause', () => clearInterval(this.songClock));
     this.song.addEventListener('ended', () => this.setPlaying(false));
   }
 
@@ -1058,7 +1282,11 @@ class AudioEngine {
       const ctx = this.ctx = new Ctor();
       this.master = ctx.createGain();
       this.master.gain.value = this.muted ? 0 : .8;
-      const limiter = ctx.createDynamicsCompressor();
+      // Only catches the loudest peaks, so small and big bangs keep their difference.
+      const limiter = this.limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -5;
+      limiter.knee.value = 4;
+      limiter.attack.value = .002;
       this.master.connect(limiter).connect(ctx.destination);
 
       const reverb = ctx.createConvolver();
@@ -1069,6 +1297,7 @@ class AudioEngine {
       this.space = reverb;
 
       this.noise = this.noiseBuffer(1.6, 0, 1);
+      this.loadBangs();
     }
     if (this.ctx.state === 'suspended') this.ctx.resume();
     return true;
@@ -1110,6 +1339,11 @@ class AudioEngine {
     this.onMusicChange(on);
   }
 
+  fadeSong() {
+    const left = this.song.duration - this.song.currentTime;
+    this.song.volume = clamp((left || SONG_FADE) / SONG_FADE);
+  }
+
   /** Music button: play (looping) or pause where it is. */
   toggleMusic() {
     const waiting = this.playing && this.song.paused;   // autoplay was blocked
@@ -1127,6 +1361,7 @@ class AudioEngine {
   startSong({ fallback = false } = {}) {
     this.setPlaying(true);
     this.song.muted = this.muted;
+    this.fadeSong();
     this.song.play().catch((err) => {
       // Blocked: the next click or key starts it. File missing: use the fanfare.
       if (err.name !== 'NotSupportedError') return;
@@ -1166,26 +1401,54 @@ class AudioEngine {
     this.song.currentTime = 0;
   }
 
+  /* Real fireworks: single bangs cut from a recording ---------------------- */
+  async loadBangs() {
+    try {
+      const data = await this.recording;
+      if (!data) return;
+      const buffer = await this.ctx.decodeAudioData(data), wave = buffer.getChannelData(0), rate = buffer.sampleRate;
+      this.bangs = BANGS.map((at) => {
+        // Find the exact start: decoders differ by a few hundredths of a second.
+        const from = Math.floor((at - .06) * rate), to = Math.floor((at + .12) * rate);
+        let peak = 0, start = from;
+        for (let i = from; i < to; i++) peak = Math.max(peak, Math.abs(wave[i]));
+        while (start < to && Math.abs(wave[start]) < peak * .4) start++;
+        return { buffer, at: start / rate - .004, level: 1 / peak };
+      });
+    } catch { /* keep the synthesised bangs */ }
+  }
+
   /* One-shot sounds -------------------------------------------------------- */
   tick(last) { if (this.ready) this.tone(last ? 880 : 440, { release: .5, gain: .16, out: this.space }); }
 
-  boom(pan) {
-    if (!this.ready || this.ctx.currentTime - this.lastBoom < .12) return;
-    const t = this.lastBoom = this.ctx.currentTime;
+  /** One bang per explosion. `size` is the burst's radius: bigger is deeper and louder. */
+  boom(pan, size = .15) {
+    if (!this.ready || this.ctx.currentTime - this.lastBoom < .03) return;
+    const t = this.lastBoom = this.ctx.currentTime, big = clamp((size - .06) / .2);
     const src = this.ctx.createBufferSource(), low = this.ctx.createBiquadFilter(), env = this.ctx.createGain(), side = this.ctx.createStereoPanner();
-    src.buffer = this.noise;
-    src.playbackRate.value = rand(.7, 1.1);
+    const loud = .22 * 6 ** big;                        // smallest .22, biggest 1.3
+    const bang = this.bangs.length ? pick(this.bangs) : null, length = bang ? .75 : 1.2;
     low.type = 'lowpass';
-    low.frequency.setValueAtTime(rand(900, 1700), t);
-    low.frequency.exponentialRampToValueAtTime(80, t + .9);
-    env.gain.setValueAtTime(rand(.2, .42), t);
-    env.gain.exponentialRampToValueAtTime(.0001, t + 1.2);
+    if (bang) {
+      src.buffer = bang.buffer;
+      src.playbackRate.value = mix(1.35, .66, big) * rand(.96, 1.04);
+      low.frequency.value = mix(5000, 10000, big);
+      env.gain.setValueAtTime(bang.level * FIREWORKS_GAIN * loud, t);
+      env.gain.setTargetAtTime(0, t + .1, mix(.06, .2, big));    // big ones rumble longer
+    } else {
+      src.buffer = this.noise;
+      src.playbackRate.value = rand(.7, 1.1);
+      low.frequency.setValueAtTime(rand(900, 1700), t);
+      low.frequency.exponentialRampToValueAtTime(80, t + .9);
+      env.gain.setValueAtTime(.45 * loud, t);
+      env.gain.exponentialRampToValueAtTime(.0001, t + length);
+    }
     side.pan.value = clamp(pan * 2 - 1, -1, 1) * .8;
     src.connect(low).connect(env).connect(side);
     side.connect(this.master);
     side.connect(this.space);
-    src.start(t);
-    src.stop(t + 1.3);
+    src.start(t, bang ? bang.at : 0);
+    src.stop(t + length + .1);
   }
 
   fanfare() {
@@ -1316,7 +1579,7 @@ const sky = new Sky($('#sky'), $$('.nebula'));
 const fx = new Effects($('#fx'));
 const audio = new AudioEngine();
 const world = new WorldClocks($('#worldList'));
-fx.onExplode = (pan) => audio.boom(pan);
+fx.onExplode = (pan, size) => audio.boom(pan, size);
 
 const celebration = {
   root: $('#celebration'),
@@ -1351,15 +1614,19 @@ const celebration = {
   },
 };
 
-/* 2026 memories film: tape, photos beside credits, closing card */
+/* 2026 memories film: day counter, year, title cards, photos with credits */
 const FILM = {
   folder: 'memories/',        // 1.jpg, 2.jpg, 3.jpg … (jpg, jpeg, png or webp, no gaps)
   max: 80,
   startAfter: 5 * SECOND,     // fireworks first, then the film
-  tape: 5.2 * SECOND,
+  days: 6.3 * SECOND,         // 1 JAN to 31 DEC
+  year: 2 * SECOND,           // big 2026
   roll: 16 * SECOND,          // credits; longer only if there are many photos
   photo: .45 * SECOND,        // time per photo
-  end: 3 * SECOND,
+  words: [                    // title cards: text, light background?, time
+    ['GOODBYE', false, .5 * SECOND], ['GOODBYE\n2026', true, SECOND],
+    ['WELCOME', false, .5 * SECOND], ['WELCOME\n2027', true, .7 * SECOND],
+  ],
 };
 
 const film = {
@@ -1369,6 +1636,8 @@ const film = {
 
   /** Finds the numbered photos; a web page cannot list a folder by itself. */
   async load() {
+    // Fetch the film's font now, so the first frame already has it.
+    for (const f of ['800 1em Archivo', '900 1em Archivo']) document.fonts?.load(f).catch(() => {});
     const probe = (src) => new Promise((resolve, reject) => {
       const img = new Image();
       img.onload = () => resolve(src);
@@ -1387,6 +1656,7 @@ const film = {
     this.timers.forEach(clearTimeout);
     this.timers = [];
     clearInterval(this.cutter);
+    cancelAnimationFrame(this.raf);
     if (this.rolling) { this.rolling.onfinish = null; this.rolling.cancel(); this.rolling = null; }
   },
 
@@ -1402,7 +1672,12 @@ const film = {
     const figure = (...children) => { const el = document.createElement('figure'); el.append(...children); return el; };
     const image = (src, cls) => Object.assign(new Image(), { src, className: cls, alt: '' });
     const slides = this.photos.length
-      ? this.photos.map((src) => figure(image(src, 'fill'), image(src, '')))
+      ? this.photos.map((src) => {
+        const shot = image(src, 'shot');
+        // Fill the screen when the shapes match; otherwise show the whole photo.
+        shot.onload = () => shot.classList.toggle('is-whole', (shot.naturalWidth > shot.naturalHeight) !== (innerWidth > innerHeight));
+        return figure(image(src, 'fill'), shot);
+      })
       : Array.from({ length: 16 }, (_, i) => {
         const el = figure(`Photo ${i + 1}`);
         el.style.background = `hsl(${i * 67 % 360} 32% 40%)`;
@@ -1421,8 +1696,81 @@ const film = {
     $('#filmSkip').focus({ preventScroll: true });
     fx.stopShow();
     if (REDUCED) return this.roll();
-    this.root.dataset.phase = 'tape';
-    this.later(() => this.roll(), FILM.tape);
+    this.runDays();
+    let at = FILM.days;
+    this.later(() => { this.root.dataset.phase = 'year'; }, at);
+    at += FILM.year;
+    for (const [text, light, time] of FILM.words) {
+      this.later(() => {
+        this.root.dataset.phase = 'words';
+        $('#filmWords').textContent = text;
+        $('.film-words').classList.toggle('is-light', light);
+      }, at);
+      at += time;
+    }
+    this.later(() => this.roll(), at);
+  },
+
+  /** Slot-machine text: the old value rolls up and out as the new one arrives. */
+  setSlot(el, text, ms) {
+    if (el.dataset.value === text) return;
+    const first = !el.dataset.value, old = Object.assign(document.createElement('span'), { className: 'old', textContent: el.dataset.value });
+    const now = Object.assign(document.createElement('span'), { textContent: text });
+    el.dataset.value = text;
+    el.replaceChildren(now);
+    if (first || !ms) return;
+    el.append(old);
+    now.animate([{ transform: 'translateY(100%)' }, { transform: 'none' }], { duration: ms, easing: 'ease-out' });
+    old.animate([{ transform: 'none' }, { transform: 'translateY(-100%)' }], { duration: ms, easing: 'ease-out', fill: 'forwards' });
+  },
+
+  runDays() {
+    this.root.dataset.phase = 'days';
+    const canvas = $('#filmRuler'), ctx = canvas.getContext('2d'), dpr = Math.min(devicePixelRatio || 1, 2);
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    ctx.scale(dpr, dpr);
+    const name = (date) => date.toLocaleDateString('en', { month: 'short' }).toUpperCase();
+    const days = Array.from({ length: 365 }, (_, i) => new Date(2026, 0, i + 1));
+    const last = days.length - 1, pitch = Math.max(8, w / 52), bar = pitch * .55, mid = h * .46;
+    const day = $('#filmDay'), month = $('#filmMonth');
+    delete day.dataset.value;
+    delete month.dataset.value;
+
+    const began = performance.now();
+    let before = 0;
+    const draw = (now) => {
+      // Slow start, a rush through the year, and a slow arrival on 31 DEC
+      const x = clamp((now - began) / (FILM.days * .88)), at = last * x ** 3 * (x * (6 * x - 15) + 10);
+      const date = days[Math.round(at)];
+      this.setSlot(day, String(date.getDate()), at - before < .25 ? 150 : 0);
+      this.setSlot(month, name(date), 170);
+      before = at;
+
+      ctx.clearRect(0, 0, w, h);
+      ctx.textAlign = 'center';
+      ctx.font = `700 ${clamp(w / 75, 11, 18)}px Archivo, sans-serif`;
+      const reach = Math.ceil(w / 2 / pitch) + 1;
+      for (let i = Math.max(0, Math.floor(at) - reach); i <= Math.min(last, at + reach); i++) {
+        const off = i - at, px = w / 2 + off * pitch, starts = days[i].getDate() === 1;
+        const bulge = Math.exp(-((off / 5) ** 2)), tall = h * (.24 + .3 * bulge + (starts ? .14 * (1 - bulge) : 0));
+        const passed = off <= .5;
+        ctx.globalAlpha = clamp((1 - Math.abs(px - w / 2) / (w / 2)) * 3);
+        ctx.fillStyle = !passed ? '#2b2d31' : off > -7 ? `color-mix(in srgb, #f0b53a ${Math.round(100 + off * 14)}%, #f6f1e7)` : '#f6f1e7';
+        ctx.fillRect(px - bar / 2, mid - tall / 2, bar, tall);
+        if (starts) ctx.fillText(name(days[i]), px, h * .9);
+      }
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#f0b53a';
+      ctx.beginPath();
+      ctx.moveTo(w / 2 - 8, h * .05);
+      ctx.lineTo(w / 2 + 8, h * .05);
+      ctx.lineTo(w / 2, h * .05 + 10);
+      ctx.fill();
+      if (this.root.dataset.phase === 'days') this.raf = requestAnimationFrame(draw);
+    };
+    draw(began);
   },
 
   roll() {
@@ -1445,8 +1793,8 @@ const film = {
     );
     this.rolling.onfinish = () => {
       clearInterval(this.cutter);
-      this.root.dataset.phase = 'end';
-      this.later(() => this.stop(), FILM.end);
+      this.root.dataset.phase = 'out';
+      this.later(() => this.stop(), .8 * SECOND);
     };
   },
 
@@ -1473,7 +1821,7 @@ const countdown = new Countdown($('#timer'), {
     if (finalTen) { 
       audio.tick(left <= SECOND);
       // Before midnight: only single rockets and small, unfinished bursts.
-      if (!REDUCED && !document.hidden) fx.launch(pick([rand(.04, .13), rand(.87, .96)]) * fx.w, rand(.15, .5) * fx.h, { type: 'dots', r: .06 });
+      if (!REDUCED && !document.hidden) fx.launch(pick([rand(.04, .13), rand(.87, .96)]) * fx.w, rand(.15, .5) * fx.h, { type: 'peony', r: .06, flame: 'gold' });
     }
     if (celebration.root.hidden) sky.targetSpeed = finalTen ? 34 : 1;     // warp into the new year
     sky.dawn = left > 0 ? mix(.95, .35, clamp(left / DAY)) : 1;           // the horizon brightens over the last day
@@ -1559,18 +1907,27 @@ function bindControls() {
 
 /** One loop drives both canvases; resolution drops only if frames stay slow. */
 function startLoop() {
-  let last = performance.now(), average = 16, settled = 0;
+  let last = performance.now(), average = 16, settled = 0, skyTime = 0, frames = 0;
   const frame = (now) => {
     const elapsed = now - last, dt = clamp(elapsed / 1000, 0, .05);
     last = now;
     if (elapsed < 250) average += (elapsed - average) * .03;
     settled += dt;
+    const party = !celebration.root.hidden;
+    if (party && settled > 2 && average > 20 && fx.shells && fx.quality > .6) {
+      fx.quality -= .2;
+      fx.setSharpness();
+      settled = 0;
+    }
     if (settled > 3 && average > 24 && sky.quality > .6) {
       sky.quality -= .2;
       sky.setResolution();
       settled = 0;
     }
-    if (!REDUCED) { sky.update(dt); sky.draw(dt); }
+    // Behind the fireworks the sky is nearly black: a few updates a second are enough.
+    skyTime += dt;
+    if (!REDUCED && film.root.hidden && (!party || ++frames % 6 === 0)) { sky.update(skyTime); sky.draw(skyTime); skyTime = 0; }
+    else if (!film.root.hidden) skyTime = 0;
     fx.frame(dt);
     requestAnimationFrame(frame);
   };
