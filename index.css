@@ -355,7 +355,7 @@ main, .site-footer { transition: opacity .8s ease; }
 .film-photos img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .film-photos .is-on .shot { animation: push 1.2s linear both; }
 @keyframes push { to { transform: scale(1.06); } }
-.film-photos .is-whole { object-fit: contain; }             /* tall photo on a wide screen, or the reverse */
+.film-photos .is-whole { object-fit: contain; width: 74%; }   /* whole photo, clear of the credits */
 .film-photos .fill { filter: blur(28px) brightness(.45); transform: scale(1.12); }
 .film-credits { position: absolute; inset: 0 0 0 auto; width: 27%; overflow: hidden; text-align: center; }
 .credits-list { position: absolute; inset: 0 0 auto; padding: 0 .75rem; font-size: clamp(.72rem, 1.15vw, 1.2rem); font-weight: 800; font-stretch: 112%; line-height: 1.3; text-transform: uppercase; text-shadow: 0 1px 6px #000; }
@@ -367,13 +367,23 @@ main, .site-footer { transition: opacity .8s ease; }
 .film-on .dock { opacity: .3; transition: opacity .25s; }
 .film-on .dock:hover, .film-on .dock:focus-within { opacity: 1; }
 @media (max-aspect-ratio: 1/1) {
-  .film-credits { width: 46%; }
-  .film-photos::after { background: linear-gradient(90deg, transparent 35%, rgba(0, 0, 0, .8) 70%, #000); }
+  .film-photos .is-whole { width: 100%; height: 56%; }         /* phones: photo above, credits below */
+  .film-credits { inset: 56% 0 0; width: 100%; }
+  .film-photos::after { background: linear-gradient(transparent 48%, rgba(0, 0, 0, .85) 60%, #000); }
 }
 @media (prefers-reduced-motion: reduce) {
   .film-credits { overflow-y: auto; }
   .credits-list { position: static; padding-block: 4rem 6rem; }
 }
+
+/* 7c. Picture firework --------------------------------------------------- */
+#fxPicture { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1041; pointer-events: none; }
+.celebration > * { transition: opacity .6s ease; }
+.picture-on .celebration > * { opacity: 0; pointer-events: none; animation: none; }
+
+/* Without a graphics chip, drop effects that would slow the fireworks */
+.soft.celebrating .universe canvas { display: none; }
+.soft .year-roll { animation: none; }
 
 /* 8. Footer -------------------------------------------------------------- */
 .site-footer { padding: 4rem 1rem 7rem; text-align: center; background: linear-gradient(transparent, rgba(4, 3, 13, .85) 60%); }
