@@ -1,7 +1,7 @@
 'use strict';
 /* ==========================================================================
    New Year Universe — 2026 → 2027
-   1. Config & helpers     5. Audio (synthesised, no files)
+   1. Config & helpers     5. Audio (synthesised + midnight song)
    2. Procedural textures  6. Countdown
    3. Sky (background)     7. Orbit & world clocks
    4. Effects (foreground) 8. Celebration, controls, start-up
@@ -1034,7 +1034,7 @@ class Effects {
   }
 }
 
-/* 5. Audio: everything is synthesised with Web Audio ---------------------- */
+/* 5. Audio: synthesised with Web Audio, plus the midnight song file ------- */
 
 class AudioEngine {
   constructor() {
@@ -1043,10 +1043,14 @@ class AudioEngine {
     this.playing = false;
     this.chord = 0;
     this.lastBoom = 0;
+    this.song = $('#newYearSong');
+    this.songOn = false;
+    this.primed = false;
   }
 
   /** Browsers only allow sound after a user gesture; call this from one. */
   unlock() {
+    this.primeSong();
     const Ctor = window.AudioContext || window.webkitAudioContext;
     if (!Ctor) return false;
     if (!this.ctx) {
@@ -1087,6 +1091,7 @@ class AudioEngine {
 
   setMuted(muted) {
     this.muted = muted;
+    this.song.muted = muted;
     if (this.ctx) this.master.gain.setTargetAtTime(muted ? 0 : .8, this.ctx.currentTime, .06);
   }
 
@@ -1106,11 +1111,54 @@ class AudioEngine {
   toggleMusic() {
     if (!this.unlock()) return false;
     this.playing = !this.playing;
-    this.music.gain.cancelScheduledValues(this.ctx.currentTime);
-    this.music.gain.setTargetAtTime(this.playing ? 1 : 0, this.ctx.currentTime, this.playing ? .8 : .3);
+    this.updateMusicLevel();
     clearTimeout(this.timer);
     if (this.playing) this.playChord();
     return this.playing;
+  }
+
+  /** The ambient score stays silent while the midnight song plays. */
+  updateMusicLevel() {
+    if (!this.ctx) return;
+    const on = this.playing && !this.songOn;
+    this.music.gain.cancelScheduledValues(this.ctx.currentTime);
+    this.music.gain.setTargetAtTime(on ? 1 : 0, this.ctx.currentTime, on ? .8 : .3);
+  }
+
+  /* Midnight song ---------------------------------------------------------- */
+
+  /** Safari needs a silent play during a gesture before it allows a later one. */
+  primeSong() {
+    if (this.songOn) {                                  // autoplay was blocked: start now
+      if (this.song.paused && !this.song.ended) this.song.play().catch(() => {});
+      return;
+    }
+    if (this.primed) return;
+    this.primed = true;
+    this.song.muted = true;
+    this.song.play().catch(() => {}).then(() => {
+      if (!this.songOn) { this.song.pause(); this.song.currentTime = 0; }
+      this.song.muted = this.muted;
+    });
+  }
+
+  playSong() {
+    this.songOn = true;
+    this.updateMusicLevel();
+    this.song.muted = this.muted;
+    this.song.currentTime = 0;
+    this.song.onended = () => { this.songOn = false; this.updateMusicLevel(); };
+    this.song.play().catch((err) => {
+      // Blocked: the next click or key starts it. File missing: use the fanfare.
+      if (err.name === 'NotSupportedError') { this.songOn = false; this.updateMusicLevel(); this.fanfare(); }
+    });
+  }
+
+  stopSong() {
+    this.songOn = false;
+    this.song.pause();
+    this.song.currentTime = 0;
+    this.updateMusicLevel();
   }
 
   playChord() {
@@ -1295,7 +1343,7 @@ const celebration = {
     $('#celebrationClose').focus({ preventScroll: true });
     sky.targetSpeed = 9;
     fx.startShow();
-    audio.fanfare();
+    audio.playSong();
   },
 
   stop() {
@@ -1305,6 +1353,7 @@ const celebration = {
     this.returnFocus?.focus?.({ preventScroll: true });
     sky.targetSpeed = 1;
     fx.stopShow();
+    audio.stopSong();
   },
 };
 
