@@ -10,20 +10,21 @@
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Albert+Sans:wght@400;500;600&family=Michroma&family=Noto+Sans+Khmer:wght@500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Albert+Sans:wght@400;500;600&family=Caveat+Brush&family=Michroma&family=Noto+Sans+Khmer:wght@500&display=swap" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" rel="stylesheet" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
-  <link href="index.css?v=53" rel="stylesheet">
+  <link href="index.css?v=71" rel="stylesheet">
 
   <script defer src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz" crossorigin="anonymous"></script>
-  <script defer src="index.js?v=53"></script>
+  <script defer src="index.js?v=71"></script>
 </head>
 <body data-bs-spy="scroll" data-bs-target="#navMenu" data-bs-root-margin="0px 0px -45%">
 
-  <!-- Backdrop: two nebula layers cross-fade, #sky holds stars and planets -->
+  <!-- Backdrop: two nebula layers cross-fade, #midnight is the night sky, #sky holds moving stars and planets -->
   <div class="universe" aria-hidden="true">
     <canvas class="nebula"></canvas>
     <canvas class="nebula"></canvas>
+    <canvas id="midnight"></canvas>
     <canvas id="sky"></canvas>
   </div>
   <canvas id="fx" aria-hidden="true"></canvas>
@@ -62,7 +63,7 @@
       <div class="hero-foot">
         <p class="subtitle">A New Year. A New Beginning. An Infinite Universe of Possibilities.</p>
         <p class="target" id="targetNote">Until January 1, 2027, 00:00:00 (<span id="timezone">local</span> time)</p>
-        <button class="btn btn-cosmic glass" id="previewBtn" type="button"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i><span>Preview the celebration</span></button>
+        <p class="target" id="soundHint"><i class="fa-solid fa-volume-high" aria-hidden="true"></i> Click anywhere once, so the song can play at midnight</p>
       </div>
     </section>
 
@@ -106,6 +107,7 @@
   <footer class="site-footer">
     <p>Made with ❤️ to celebrate a new beginning.</p>
     <p class="see-you">See you in 2027 — The Universe Awaits.</p>
+    <p class="credit"><small>City photo: <a href="https://commons.wikimedia.org/wiki/File:Phnom_Penh_city_at_night.jpg">Phnom Penh city at night</a> by Chanrasmey Miech, <a href="https://creativecommons.org/licenses/by-sa/4.0">CC BY-SA 4.0</a>, colours changed and enlarged.</small></p>
   </footer>
 
   <!-- Celebration: opens by itself at local midnight -->
@@ -138,7 +140,7 @@
   <div class="dock glass" role="toolbar" aria-label="Experience controls">
     <button id="musicBtn" type="button" title="Play music" aria-label="Play music" aria-pressed="false"><i class="fa-solid fa-music" aria-hidden="true"></i></button>
     <button id="muteBtn" type="button" title="Mute sound" aria-label="Mute sound" aria-pressed="false"><i class="fa-solid fa-volume-high" aria-hidden="true"></i></button>
-    <button id="sceneBtn" type="button" title="Change cosmic background" aria-label="Change cosmic background"><i class="fa-solid fa-palette" aria-hidden="true"></i><span class="scene-name" id="sceneName" aria-live="polite"></span></button>
+    <button id="sceneBtn" type="button" title="Change background" aria-label="Change background"><i class="fa-solid fa-palette" aria-hidden="true"></i><span class="scene-name" id="sceneName" aria-live="polite"></span></button>
     <button id="fullscreenBtn" type="button" title="Enter fullscreen" aria-label="Enter fullscreen" aria-pressed="false"><i class="fa-solid fa-expand" aria-hidden="true"></i></button>
   </div>
 

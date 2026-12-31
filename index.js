@@ -40,6 +40,7 @@ function splitTime(ms) {
 
 /* Each scene is pure data; add another object here to add a background. */
 const SCENES = [
+  { name: 'Phnom Penh midnight', night: true, accent: '#8fb0ff', accent2: '#ffcb7d', rim: [130, 160, 235], planets: [] },
   {
     name: 'Cosmic galaxy', accent: '#9b7bff', accent2: '#ff7ac8', rim: [150, 140, 255],
     nebula: { seed: 11, a: [34, 62, 190], b: [168, 62, 206], c: [255, 206, 240], strength: 1.1 },
@@ -201,12 +202,55 @@ function computeSphere({ seed, bands, colors, ring, tilt = 0, calm = false }, R)
   return img;
 }
 
+/** The air of a clear night: deep blue, the Milky Way, thin clouds and haze above the city. */
+function computeNight(w, h) {
+  const img = new ImageData(w, h), fbm = createNoise(5), tall = w < h;
+  const stops = [[0, 3, 6, 19], [.35, 7, 14, 36], [.62, 14, 24, 44], [.8, 18, 27, 42], [1, 18, 27, 40]];
+  for (let y = 0, i = 0; y < h; y++) {
+    const v = y / h, n = Math.max(1, stops.findIndex((s) => s[0] >= v)), a = stops[n - 1], b = stops[n], t = (v - a[0]) / (b[0] - a[0]);
+    for (let x = 0; x < w; x++, i += 4) {
+      const u = x / h, px = x / w - .5;
+      // Milky Way: a slanting band of star clouds with a dark rift through it
+      const bend = fbm(u * 2 + 3, v * 2 + 8, 4) - .5;
+      const along = tall ? px * .5 + v : px * .9 + v * .75, across = (tall ? px * .9 - (v - .42) * .5 : px * .62 - (v - .42) * .8) + bend * .12;
+      const core = clamp(1.15 - Math.abs(along - .62) * 1.5), clear = clamp((.86 - v) * 3);
+      const dense = fbm(u * 5 + 20, v * 5 + 3, 6), rift = clamp((fbm(u * 4 + 50, v * 4 + 9, 6) - .43) * 5) * Math.exp(-((across / .06) ** 2));
+      const milk = (Math.exp(-((across / .17) ** 2)) * .4 + Math.exp(-((across / .075) ** 2)) * .75) * clamp((dense - .22) * 2.1) * (1 - rift * .8) * core * clear * .75;
+      // Thin clouds, mostly low
+      const cloud = clamp((fbm(u * 1.7 + 70, v * 6.5 + bend * 1.5, 6) - .5) * 3.4) * clamp((v - .3) * 2) * .55;
+      const grain = (Math.random() - .5) * 3;
+      img.data[i] = mix(mix(a[1], b[1], t) + milk * mix(84, 112, core), 44, cloud * .5) + grain;
+      img.data[i + 1] = mix(mix(a[2], b[2], t) + milk * mix(88, 96, core), 54, cloud * .5) + grain;
+      img.data[i + 2] = mix(mix(a[3], b[3], t) + milk * mix(118, 100, core), 88, cloud * .5) + grain;
+      img.data[i + 3] = 255;
+    }
+  }
+  return img;
+}
+
+/** The moon: grey seas, bright craters, and a soft edge between its day and night. */
+function computeMoon(R) {
+  const img = new ImageData(R * 2, R * 2), fbm = createNoise(31), rnd = seededRandom(8);
+  const craters = Array.from({ length: 26 }, () => ({ x: rnd() * 1.8 - .9, y: rnd() * 1.8 - .9, r: .03 + rnd() ** 3 * .13 }));
+  for (let py = 0, i = 0; py < R * 2; py++) for (let px = 0; px < R * 2; px++, i += 4) {
+    const x = (px + .5) / R - 1, y = (py + .5) / R - 1, r = Math.hypot(x, y);
+    if (r >= 1) continue;
+    const z = Math.sqrt(1 - r * r), sea = clamp((fbm(x * 1.5 + 4, y * 1.5 + 9, 5) - .47) * 5);
+    let tone = 1 - sea * .36 + (fbm(x * 9 + 3, y * 9, 4) - .5) * .28;
+    for (const c of craters) { const d = Math.hypot(x - c.x, y - c.y) / c.r; if (d < 1.25) tone += d < .8 ? -.07 : .1 * (1.25 - d) * 2.2; }
+    const lit = clamp((x * -.74 + y * .1 + z * .5 + .1) * 2.6) ** .8;        // the sun is on its left
+    img.data[i] = 252 * tone; img.data[i + 1] = 246 * tone; img.data[i + 2] = 228 * tone;
+    img.data[i + 3] = 255 * Math.max(lit, .035) * clamp((1 - r) * R);
+  }
+  return img;
+}
+
 /**
  * Runs the per-pixel functions in a worker, so painting never blocks a frame.
  * Falls back to the main thread where workers are unavailable.
  */
 const painter = {
-  tasks: { computeNebula, computeSphere },
+  tasks: { computeNebula, computeSphere, computeNight, computeMoon },
   pending: new Map(),
   nextId: 0,
 
@@ -222,8 +266,8 @@ const painter = {
   start() {
     try {
       const source = `const mix = ${mix}; const clamp = ${clamp};
-        ${seededRandom} ${createNoise} ${computeNebula} ${computeSphere}
-        const tasks = { computeNebula, computeSphere };
+        ${seededRandom} ${createNoise} ${computeNebula} ${computeSphere} ${computeNight} ${computeMoon}
+        const tasks = { computeNebula, computeSphere, computeNight, computeMoon };
         onmessage = ({ data: { id, task, args } }) => postMessage({ id, result: tasks[task](...args) });`;
       const worker = new Worker(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })));
       worker.onmessage = ({ data: { id, result } }) => { this.pending.get(id)(result); this.pending.delete(id); };
@@ -362,6 +406,110 @@ function smokeSprite(color) {
   return smokeCache.get(key);
 }
 
+/** Midnight sky: painted once and then left alone, so it costs nothing while fireworks fly. */
+const midnight = {
+  canvas: $('#midnight'),
+  sparkle: [],                                          // brightest stars, they twinkle in Sky.draw
+
+  async paint(w, h) {
+    const job = this.job = (this.job ?? 0) + 1, dpr = Math.min(devicePixelRatio || 1, 1.5), small = Math.min(1, 900 / Math.max(w, h));
+    const R = Math.round(clamp(Math.min(w, h) * .05, 21, 46) * dpr);
+    const picture = new Image();
+    picture.src = 'phnom-penh-night.jpg';
+    const [air, face, photo] = await Promise.all([painter.run('computeNight', Math.round(w * small), Math.round(h * small)), painter.run('computeMoon', R), picture.decode().then(() => picture, () => null)]);
+    if (job !== this.job) return;
+    const c = makeCanvas(w * dpr, h * dpr), ctx = c.getContext('2d'), rnd = seededRandom(77), portrait = h > w;
+    const from = (img) => { const s = makeCanvas(img.width, img.height); s.getContext('2d').putImageData(img, 0, 0); return s; };
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(from(air), 0, 0, c.width, c.height);
+    ctx.scale(dpr, dpr);
+    const moon = { x: w * (portrait ? .8 : .88), y: h * (portrait ? .115 : .19), r: R / dpr };
+
+    // Stars: very many faint ones, very few bright ones, fewer in the haze and beside the moon
+    const colors = [[255, 255, 255], [214, 226, 255], [176, 202, 255], [255, 244, 224], [255, 214, 170]];
+    this.sparkle = [];
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = Math.round(clamp(w * h / 330, 900, 5200)); i > 0; i--) {
+      const x = rnd() * w, y = rnd() * h * .88, power = rnd() ** 9, near = Math.hypot(x - moon.x, y - moon.y);
+      if (near < moon.r * 1.6) continue;
+      const seen = clamp((.74 - y / h) * 2.6) * clamp(near / (moon.r * 7) + .15), color = colors[Math.floor(rnd() * colors.length)];
+      const r = .3 + power * .85;
+      ctx.globalAlpha = seen * (.2 + rnd() * .4 + power * .7);
+      ctx.fillStyle = rgba(color);
+      ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+      if (power > .3) {
+        ctx.globalAlpha = seen * power * .4;
+        ctx.drawImage(glowSprite(color), x - r * 6, y - r * 6, r * 12, r * 12);
+        if (this.sparkle.length < 70 && y < h * .54) this.sparkle.push({ x, y, r, sprite: glowSprite(color), seen, phase: rnd() * TAU, rate: 1.5 + rnd() * 3 });
+      }
+    }
+
+    // Moonlight in the air, then the moon
+    for (const [size, alpha] of [[15, .13], [6, .2], [2.4, .42]]) {
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(glowSprite([188, 206, 255]), moon.x - moon.r * size, moon.y - moon.r * size, moon.r * size * 2, moon.r * size * 2);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    ctx.drawImage(from(face), moon.x - moon.r, moon.y - moon.r, moon.r * 2, moon.r * 2);
+
+    if (photo) this.city(ctx, w, h, photo);
+
+    this.canvas.width = c.width; this.canvas.height = c.height;
+    this.canvas.getContext('2d').drawImage(c, 0, 0);
+    this.canvas.classList.add('is-ready');
+  },
+
+  /** A real photo of Phnom Penh across the river. Its dark sky melts into the painted one. */
+  city(ctx, w, h, photo) {
+    const shore = .55, line = h * .87;                 // where the river begins: in the photo, on the screen
+    const scale = Math.max(w / photo.width, h / 1720), tall = photo.height * scale, wide = photo.width * scale;
+    const x = (w - wide) * (wide > w * 1.3 ? .9 : .5), y = line - tall * shore;     // phones: the side with the Royal Palace
+    const c = makeCanvas(ctx.canvas.width, ctx.canvas.height), g = c.getContext('2d');
+    g.scale(c.width / w, c.height / h);
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(photo, x, y, wide, tall);
+    g.globalCompositeOperation = 'destination-in';
+    const melt = g.createLinearGradient(0, y + tall * .02, 0, y + tall * .2);
+    melt.addColorStop(0, 'rgba(0, 0, 0, 0)'); melt.addColorStop(1, '#000');
+    g.fillStyle = melt;
+    g.fillRect(0, 0, w, h);
+    ctx.drawImage(c, 0, 0, w, h);
+    this.measure(c, w, h, { x, y, wide, tall });
+  },
+
+  /** What the fireworks need to light the city: where the river is, and how the buildings look when lit. */
+  measure(city, w, h, { x, y, wide, tall }) {
+    const bank = [[-.01, .521], [.25, .552], [.5, .572], [.65, .598], [.75, .619], [1.01, .659]].map(([a, b]) => [x + a * wide, y + b * tall]);
+    const edge = (at) => { const i = clamp(bank.findIndex((p) => p[0] > at), 1, bank.length - 1), [a, b] = [bank[i - 1], bank[i]]; return mix(a[1], b[1], clamp((at - a[0]) / (b[0] - a[0]))); };
+    const top = Math.min(edge(0), edge(w)), deep = h - top;
+    // The river's shape, on a small sheet
+    const river = makeCanvas(Math.ceil(w / 3), Math.ceil(deep / 2)), g = river.getContext('2d');
+    g.scale(river.width / w, river.height / deep);
+    g.filter = 'blur(1px)';
+    g.beginPath();
+    g.moveTo(-9, deep + 9);
+    for (let i = 0; i <= 24; i++) g.lineTo(mix(-9, w + 9, i / 24), edge(i / 24 * w) - top + 3);
+    g.lineTo(w + 9, deep + 9);
+    g.fill();
+    // Buildings and trees as a flash shows them: the dark parts come up, the lamps do not change
+    const from = Math.max(0, y + tall * .1), lit = makeCanvas(Math.min(fx.soft ? 520 : 960, w), 1), high = lit.height = Math.ceil((h - from) * lit.width / w), l = lit.getContext('2d', { willReadFrequently: true });
+    l.fillRect(0, 0, lit.width, high);
+    l.imageSmoothingQuality = 'high';
+    l.drawImage(city, 0, from / h * city.height, city.width, (1 - from / h) * city.height, 0, 0, lit.width, high);
+    try {
+      const image = l.getImageData(0, 0, lit.width, high), d = image.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const most = Math.max(d[i], d[i + 1], d[i + 2], 1), v = most / 255, up = (1 - Math.exp(-Math.max(0, v - .075) * 5)) * (1 - v) ** 1.5 * clamp(((i / 4 / lit.width) / high) * 5) * 255;
+        for (let k = 0; k < 3; k++) d[i + k] = 255 * mix(1, d[i + k] / most, .5);
+        d[i + 3] = up;                                  // only light, never black over the page
+      }
+      l.putImageData(image, 0, 0);
+      this.view = { w, h, top, deep, river, lit, from, edge };
+    } catch { this.view = null; }                       // opened as a file: the photo may not be read
+  },
+};
+
 /* 3. Sky: star flight, galaxy, planets, shooting stars, horizon ----------- */
 
 class Sky {
@@ -388,6 +536,8 @@ class Sky {
 
   get scene() { return SCENES[this.index]; }
 
+  get night() { return Boolean(this.scene.night); }
+
   resize() {
     this.w = innerWidth;
     this.h = innerHeight;
@@ -397,6 +547,7 @@ class Sky {
     this.buildStars();
     this.buildHorizon();
     this.showScene();
+    midnight.paint(this.w, this.h);
   }
 
   /** Cheap to change at any time: artwork is kept, only the canvas is resized. */
@@ -431,6 +582,7 @@ class Sky {
 
   /** Paints a scene once and remembers it. */
   load(scene) {
+    if (scene.night) return Promise.resolve({ scene, planets: [] });
     if (!this.assets.has(scene)) {
       const nebula = painter.run('computeNebula', scene.nebula, this.w / this.h, PHONE ? 720 : 960);
       const planets = Promise.all(scene.planets.map(async (planet) => {
@@ -454,11 +606,15 @@ class Sky {
     this.current = ready;
     this.fade = REDUCED ? 1 : 0;
 
-    this.front = 1 - this.front;
-    const layer = this.nebulae[this.front];
-    layer.width = ready.nebula.width; layer.height = ready.nebula.height;
-    layer.getContext('2d').putImageData(ready.nebula, 0, 0);
+    let layer = null;                                     // the midnight sky has a layer of its own
+    if (!scene.night) {
+      this.front = 1 - this.front;
+      layer = this.nebulae[this.front];
+      layer.width = ready.nebula.width; layer.height = ready.nebula.height;
+      layer.getContext('2d').putImageData(ready.nebula, 0, 0);
+    }
     this.nebulae.forEach((n) => n.classList.toggle('is-on', n === layer));
+    midnight.canvas.classList.toggle('is-on', !layer);
     document.documentElement.style.setProperty('--accent', scene.accent);
     document.documentElement.style.setProperty('--accent-2', scene.accent2);
     this.buildHorizon();
@@ -468,10 +624,11 @@ class Sky {
     setTimeout(() => this.load(SCENES[(SCENES.indexOf(scene) + 1) % SCENES.length]), 1500);
   }
 
-  nextScene() {
-    this.index = (this.index + 1) % SCENES.length;
+  /** Without a number: the next one. */
+  nextScene(index = this.index + 1) {
+    this.index = index % SCENES.length;
     this.showScene();
-    return this.scene.name;
+    $('#sceneName').textContent = this.scene.name;
   }
 
   /** The night side of a planet, with city lights and a lit atmosphere. */
@@ -551,7 +708,7 @@ class Sky {
 
     this.nextMeteor -= dt;
     if (this.nextMeteor <= 0) {
-      this.nextMeteor = rand(2.5, 7);
+      this.nextMeteor = this.night ? rand(6, 14) : rand(2.5, 7);
       const dir = Math.random() < .5 ? 1 : -1, v = rand(520, 900), a = rand(.25, .6);
       this.meteors.push({ x: this.w * (dir > 0 ? rand(-.05, .6) : rand(.4, 1.05)), y: rand(-20, this.h * .35), vx: Math.cos(a) * v * dir, vy: Math.sin(a) * v, life: 1 });
     }
@@ -572,6 +729,7 @@ class Sky {
       ctx.fillRect(0, 0, w, h);
     }
     ctx.globalCompositeOperation = 'lighter';
+    if (this.night) return this.drawNight(dt);
     ctx.drawImage(this.farStars, -20 - look.x * 8, -20 - look.y * 8, w + 40, h + 40);
     if (this.fade < 1 && this.previous) this.drawGalaxy(this.previous, 1 - this.fade);
     if (this.current) this.drawGalaxy(this.current, this.fade);
@@ -584,6 +742,22 @@ class Sky {
     ctx.globalAlpha = 1;
   }
 
+  /** Over the painted midnight sky: twinkling, shooting stars, and the rush of stars in the last seconds. */
+  drawNight(dt) {
+    const { ctx } = this;
+    for (const s of midnight.sparkle) {
+      const g = s.r * 8;
+      ctx.globalAlpha = s.seen * (1 - this.away * .7) * Math.max(0, Math.sin(this.time * s.rate + s.phase)) * .75;
+      ctx.drawImage(s.sprite, s.x - g, s.y - g, g * 2, g * 2);
+    }
+    if (celebration.root.hidden) {
+      if (this.speed > 3) this.drawStars(dt);
+      this.drawMeteors();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+  }
+
   /** On portrait screens, lift upper objects clear of the title. */
   placeY(y) { return this.h > this.w * 1.15 && y < .4 ? y * .66 : y; }
 
@@ -593,6 +767,7 @@ class Sky {
   }
 
   drawGalaxy({ scene, galaxy }, alpha) {
+    if (!galaxy) return;
     const { ctx, w, h, look } = this, g = scene.galaxy;
     const size = this.unit * g.size;
     ctx.save();
@@ -730,7 +905,7 @@ class ShellRenderer {
       if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
       return shader;
     };
-    const names = ['screen', 'origin', 'wind', 'dpr', 'age', 'life', 'drag', 'fall', 'radius', 'tail', 'sparks', 'head', 'glitter', 'thick', 'streak', 'flame', 'flameLater'];
+    const names = ['screen', 'origin', 'wind', 'dpr', 'age', 'life', 'drag', 'fall', 'radius', 'tail', 'sparks', 'head', 'glitter', 'thick', 'streak', 'flame', 'flameLater', 'ground'];
     const link = (vertex, fragment) => {
       const program = gl.createProgram();
       gl.attachShader(program, compile(gl.VERTEX_SHADER, vertex));
@@ -743,7 +918,8 @@ class ShellRenderer {
       precision highp float;
       layout(location = 0) in vec4 star;            // velocity x, y, z and a random seed
       uniform vec2 screen, origin, wind;
-      uniform float dpr, age, life, drag, fall, radius, tail, sparks, head, glitter, thick, streak;
+      uniform float dpr, age, life, drag, fall, radius, tail, sparks, head, glitter, thick, streak, ground;
+      float air(float y) { return 1. - smoothstep(ground - screen.y * .24, ground, y); }     // sparks burn out before they reach the roofs
       uniform vec3 flame, flameLater;
       float hash(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
       float lifespan() { return life * (.72 + .38 * hash(star.w + .13)); }
@@ -774,6 +950,7 @@ class ShellRenderer {
         float left = 1. - back, alive = (1. - smoothstep(.6, 1., t / span)) * (1. - smoothstep(span, span + streak, age));
         color = mix(vec3(1., .4, .12), burning(t, span), left) * pow(left, 1.5) * alive * mix(.6, 1.1, depth - .4) * mix(.55, 1.75, pow(hash(star.w + .37), 2.));
         vec2 at = origin + p.xy * depth + across * side * (1. + 1.5 * left) * thick * depth;
+        color *= air(at.y);
         gl_Position = vec4(at.x / screen.x * 2. - 1., 1. - at.y / screen.y * 2., 0., 1.);
       }`, `#version 300 es
       precision highp float;
@@ -823,6 +1000,9 @@ class ShellRenderer {
         }
         float depth = nearness(p);
         color *= mix(.65, 1.1, depth - .4);
+        float low = air(origin.y + p.y * depth);
+        color *= low;
+        hot *= low;
         vec2 at = (origin + p.xy * depth) / screen * 2. - 1.;
         gl_Position = vec4(at.x, -at.y, 0., 1.);
         gl_PointSize = size * depth * dpr;
@@ -892,6 +1072,7 @@ class ShellRenderer {
       gl.useProgram(layer.program);
       gl.uniform2f(at.screen, w, h);
       gl.uniform1f(at.dpr, dpr);
+      gl.uniform1f(at.ground, this.ground ?? 1e5);
       for (const s of this.list) {
         const { kind } = s;
         gl.uniform2f(at.origin, s.x, s.y);
@@ -1027,8 +1208,8 @@ class SoftShells {
     if (this.list.length > MAX_BURSTS) this.list.shift();
   }
 
-  draw(dt) {
-    const { sheet } = this, { scale } = sheet, heads = [];
+  draw(dt, w, h) {
+    const { sheet } = this, { scale } = sheet, heads = [], ground = this.ground ?? 1e5;
     this.list = this.list.filter((s) => (s.age += dt) < s.kind.life * 1.1);
     for (const s of this.list) {
       const { kind, age } = s, reach = (1 - Math.exp(-kind.drag * age)) / kind.drag, drop = s.fall * (age - reach) / kind.drag;
@@ -1038,6 +1219,7 @@ class SoftShells {
         const t = age / p.life, turn = clamp((t - .4) * 5), x = s.x + p.vx * reach + s.wind * age, y = s.y + p.vy * reach + drop;
         let fade = 1 - clamp((t - .62) / .38) ** 1.5, flicker = .85 + .15 * Math.sin(age * p.rate + p.phase);
         if (kind.glitter && t > .45) { flicker = Math.max(0, Math.sin(age * p.rate * .6 + p.phase)) ** 6 * 2.4; fade = 1 - clamp((t - .85) / .15); }
+        fade *= clamp((ground - y) / (h * .24));         // burnt out before the roofs
         const { flame, later } = s;
         const r = mix(mix(flame[0], later[0], turn), 1, white), g = mix(mix(flame[1], later[1], turn), .93, white), b = mix(mix(flame[2], later[2], turn), .8, white);
         const glow = kind.trace * fade * p.near, dx = (x - p.x) * scale, dy = (y - p.y) * scale, far = Math.hypot(dx, dy), steps = Math.max(1, Math.ceil(far));
@@ -1075,9 +1257,17 @@ class Effects {
       this.shells = new SoftShells(plain);
       document.body.classList.add('soft');
     }
+    // Lanterns close to us float in front of the fireworks
+    this.front = canvas.cloneNode();
+    this.front.id = 'fxFront';
+    this.front.hidden = true;
+    this.glow.after(this.front);
+    this.frontCtx = this.front.getContext('2d');
     this.trail = [];
     this.rockets = [];
     this.flashes = [];
+    this.light = [0, 0, 0];      // what the bursts throw on the city, red green blue
+    this.time = 0;
     this.onExplode = () => {};
     this.dirty = false;
     this.show = null;
@@ -1090,6 +1280,8 @@ class Effects {
     this.h = innerHeight;
     this.canvas.width = this.w * this.dpr;
     this.canvas.height = this.h * this.dpr;
+    this.front.width = this.canvas.width;
+    this.front.height = this.canvas.height;
     this.setSharpness();
   }
 
@@ -1111,8 +1303,8 @@ class Effects {
 
   /* Fireworks ------------------------------------------------------------- */
   launch(x = rand(.12, .88) * this.w, targetY = (PHONE ? rand(.07, .24) : rand(.08, .4)) * this.h, burst = {}) {
-    const gravity = 420, rise = this.h - targetY;
-    this.rockets.push({ x, y: this.h, vx: rand(-35, 35), vy: -Math.sqrt(2 * gravity * rise), g: gravity, burst });
+    const from = this.city ? this.city.edge(x) + 8 : this.h, gravity = 420, rise = from - targetY;      // from boats on the river
+    this.rockets.push({ x, y: from, vx: rand(-35, 35), vy: -Math.sqrt(2 * gravity * rise), g: gravity, burst });
   }
 
   explode(x, y, { type = pick(['peony', 'peony', 'chrysanthemum', 'chrysanthemum', 'willow', 'palm', 'crackle', 'ring']), r = mix(.07, .26, Math.random()), scale = 1, flame } = {}) {
@@ -1129,11 +1321,13 @@ class Effects {
     const blaze = { x, y, vx: 0, vy: 0, grow: 0 }, white = glowSprite([255, 236, 208]);
     this.flashes.push({ ...blaze, life: 1, decay: 5, alpha: .95, r: radius * .5, sprite: white });
     if (!this.soft) this.flashes.push({ ...blaze, life: 1, decay: 1.5, alpha: .2, r: radius * 2.6, sprite: glowSprite(color) });
+    const power = clamp(radius / this.unit * 4, .25, 1);
+    this.light = this.light.map((v, i) => Math.min(1.3, v + mix(color[i], [255, 236, 208][i], .35) / 255 * power));
     const warm = color[0] > color[2];
     for (let i = 0; i < (this.soft ? 1 : 3); i++) {
       this.flashes.push({
         x: x + rand(-.4, .4) * radius, y: y + rand(-.35, .35) * radius, vx: rand(6, 20), vy: rand(-8, 6), grow: radius * .07,
-        life: 1, decay: rand(.2, .32), alpha: .13, r: radius * rand(.45, .75), sprite: smokeSprite(warm ? [150, 112, 92] : [104, 106, 140]),
+        life: 1, decay: rand(.13, .22), alpha: .11, smoke: true, r: radius * rand(.45, .75), sprite: smokeSprite(warm ? [150, 112, 92] : [104, 106, 140]),
       });
     }
   }
@@ -1181,7 +1375,17 @@ class Effects {
     ctx.clearRect(0, 0, this.w, this.h);
     this.dirty = Boolean(busy);
 
-    this.lanterns?.draw(ctx, dt, this.w, this.h, this.quality);        // behind the fireworks
+    this.time += dt;
+    this.light = this.light.map((v) => v * Math.exp(-dt * 2.4));
+    const { city } = this;
+    this.shells.ground = city ? city.top : undefined;
+    if (city) this.lightCity(city);
+    this.front.hidden = !this.lanterns;
+    if (this.lanterns) {
+      this.frontCtx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      this.frontCtx.clearRect(0, 0, this.w, this.h);
+      this.lanterns.draw(ctx, this.frontCtx, dt, this.w, this.h, this.quality);
+    }
     ctx.globalCompositeOperation = 'lighter';
     this.drawFlashes(dt);
     this.drawRockets(dt);
@@ -1241,6 +1445,77 @@ class Effects {
     this.rockets = flying;
   }
 
+  /** The painted city, while it is what we see behind the show. */
+  get city() {
+    const { view } = midnight;
+    return this.show && sky.night && view?.w === this.w && view.h === this.h ? view : null;
+  }
+
+  /** Every burst lights the buildings for a moment, and the river mirrors the sky. */
+  lightCity({ top, deep, river, lit, from }) {
+    const { ctx, w, h, time, light } = this, level = Math.min(1, Math.max(...light));
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.imageSmoothingEnabled = true;
+    if (level > .03) {
+      const t = this.tinted ??= makeCanvas(1, 1);
+      if (t.width !== lit.width || t.height !== lit.height) { t.width = lit.width; t.height = lit.height; }
+      const g = t.getContext('2d');
+      g.globalCompositeOperation = 'copy';
+      g.drawImage(lit, 0, 0);
+      g.globalCompositeOperation = 'multiply';
+      g.fillStyle = rgba(light.map((v) => Math.round(v / Math.max(...light) * 255)));
+      g.fillRect(0, 0, t.width, t.height);
+      g.globalCompositeOperation = 'destination-in';
+      g.drawImage(lit, 0, 0);
+      ctx.globalAlpha = level * .6;
+      ctx.drawImage(t, 0, from, w, h - from);
+    }
+
+    if (!this.soft || (this.turn = !this.turn) || !this.mirror) this.mirrorSky(top, river);      // without a graphics chip: every second frame
+    const m = this.mirror;
+    ctx.globalAlpha = 1;
+    ctx.drawImage(m, 0, top, w, deep);
+    ctx.globalAlpha = this.soft ? .15 : .8;
+    ctx.drawImage(m, 0, top, w, deep);                  // again: the river is a bright mirror at night
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  /** The river's picture of the sky, kept in `this.mirror`. */
+  mirrorSky(top, river) {
+    const { w, h, time } = this;
+    // The sky as the water sees it: small and soft
+    const s = this.above ??= makeCanvas(1, 1), W = Math.ceil(w / 10), H = Math.ceil(top / 10);
+    if (s.width !== W || s.height !== H) { s.width = W; s.height = H; }
+    const g = s.getContext('2d'), k = W / w, { sheet } = this.shells, halo = sheet ? sheet.lit && sheet.halo : this.halo;
+    g.globalAlpha = 1;
+    g.clearRect(0, 0, W, H);
+    g.globalCompositeOperation = 'lighter';
+    if (halo) g.drawImage(halo, 0, 0, (sheet ? halo.width * 8 / sheet.scale : w) * k, (sheet ? halo.height * 8 / sheet.scale : h) * k);
+    for (const p of this.lanterns?.list ?? []) {
+      if (!(p.y < top)) continue;
+      const r = Math.max(6, p.size * p.scale * .75) * k;
+      g.globalAlpha = p.seen * .8;
+      g.drawImage(this.lanterns.halo, p.x * k - r, p.y * k - r * 1.6, r * 2, r * 3.2);
+    }
+    // Mirrored in thin rows, each pushed aside by its own wave; waves look larger close by
+    const m = this.mirror ??= makeCanvas(1, 1);
+    if (m.width !== river.width || m.height !== river.height) { m.width = river.width; m.height = river.height; }
+    const o = m.getContext('2d');
+    o.globalCompositeOperation = 'source-over';
+    o.globalAlpha = 1;
+    o.clearRect(0, 0, m.width, m.height);
+    for (let y = 0; y < m.height;) {
+      const near = y / m.height, row = 1 + Math.round(near * 1.5), wave = Math.sin(y * 1.9 / row - time * 3.1) + Math.sin(y * .73 + time * 1.9);
+      const band = Math.max(1, H * .34), at = clamp(1 - near ** .85) * (H - band);
+      o.globalAlpha = clamp(.55 + .16 * Math.sin(y * 2.3 / row + time * 4.3) + .08 * wave) * mix(1, .6, near);
+      o.drawImage(s, 0, at, W, band, wave * (1 + near * 3.5), y, m.width, row);
+      y += row;
+    }
+    o.globalAlpha = 1;
+    o.globalCompositeOperation = 'destination-in';
+    o.drawImage(river, 0, 0);
+  }
+
   /** Light spilling into the air: a tiny copy of the fireworks, stretched back softly. */
   drawGlow() {
     const { ctx } = this;
@@ -1266,9 +1541,10 @@ class Effects {
 
   drawFlashes(dt) {
     this.flashes = this.flashes.filter((f) => (f.life -= dt * f.decay) > 0);
+    const shine = Math.min(1, Math.max(...this.light));
     for (const f of this.flashes) {
       f.x += f.vx * dt; f.y += f.vy * dt; f.r += f.grow * dt;
-      this.ctx.globalAlpha = f.life * f.alpha;
+      this.ctx.globalAlpha = f.life * f.alpha * (f.smoke ? .6 + shine : 1);      // new bursts light the old smoke
       this.ctx.drawImage(f.sprite, f.x - f.r, f.y - f.r, f.r * 2, f.r * 2);
     }
   }
@@ -1625,18 +1901,18 @@ const celebration = {
   root: $('#celebration'),
   behind: [$('main'), $('.site-footer'), $('.site-nav')],
 
-  start({ preview = false } = {}) {
+  start() {
     this.returnFocus = document.activeElement;
-    $('#celebrationNote').textContent = preview
-      ? 'This is a preview. The real one begins at your local midnight.'
-      : 'The universe has turned the page. Make it a beautiful one.';
+    $('#celebrationNote').textContent = 'The universe has turned the page. Make it a beautiful one.';
     const stage = $('#celebrationStage');
     stage.replaceChildren($('#celebrationTemplate').content.cloneNode(true));   // fresh nodes restart the CSS animations
     this.root.hidden = false;
     document.body.classList.add('celebrating');
     this.behind.forEach((el) => { el.inert = true; });
     $('#celebrationClose').focus({ preventScroll: true });
-    sky.targetSpeed = 9;
+    sky.targetSpeed = 1;
+    if (sky.index) sky.nextScene(0);                      // every celebration opens over Phnom Penh
+    sky.draw(0);
     fx.startShow();
     audio.celebrate();
     wishes.start();
@@ -1675,7 +1951,23 @@ function paintLantern() {
   // Smooth random folds: a few soft waves at random places
   const waves = Array.from({ length: 9 }, (_, i) => ({ fx: rand(1, 3 + i * 1.5), fy: rand(-5, 5), p: rand(0, TAU), a: rand(.5, 1) / (1 + i * .35) }));
   const folds = (x, y) => waves.reduce((sum, w) => sum + Math.sin(x * w.fx + y * w.fy + w.p) * w.a, 0) / 3;
-  const ramp = [[46, 10, 4], [120, 32, 8], [204, 78, 18], [246, 136, 40], [255, 194, 98], [255, 238, 188]];
+  // Small dents that melt into each other, like tissue that was crumpled and opened again. Worked out on a coarse grid.
+  const dents = Array.from({ length: 130 }, () => [rand(-1.7, 1.7), rand(-.1, 1.1), rand(-1, 1), rand(-1, 1)]), GX = 72, GY = 88, grid = new Float32Array((GX + 1) * (GY + 1));
+  for (let j = 0, n = 0; j <= GY; j++) for (let i = 0; i <= GX; i++, n++) {
+    let sum = 0, all = 1e-9;
+    for (const d of dents) {
+      const x = (i / GX - .5) * 3.2 - d[0], y = j / GY * 1.05 - d[1], far = x * x + y * y * 2.2;
+      if (far > .12) continue;
+      const weight = Math.exp(-far * 190);
+      sum += weight * (x * d[2] + y * d[3] * 1.5); all += weight;
+    }
+    grid[n] = sum / all;
+  }
+  const crumple = (a, v) => {
+    const x = clamp(a / 3.2 + .5) * (GX - .01), y = clamp(v / 1.05) * (GY - .01), i = Math.floor(x), j = Math.floor(y), n = j * (GX + 1) + i;
+    return mix(mix(grid[n], grid[n + 1], x - i), mix(grid[n + GX + 1], grid[n + GX + 2], x - i), y - j);
+  };
+  const ramp = [[46, 10, 4], [120, 32, 8], [196, 82, 24], [240, 142, 52], [255, 200, 112], [255, 240, 200]];
   const top = 12, tall = rim - top;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const v = (y - top) / tall, dx = x + .5 - W / 2;
@@ -1695,7 +1987,8 @@ function paintLantern() {
     const away = Math.hypot(dx / 150, (y - rim + 40) / 330);
     let light = 1.0 * Math.exp(-away * away * 1.15) + .1;
     light *= mix(.62, 1, Math.sqrt(1 - u * u));
-    light += (near - crease) * .75 + crease * .02;                     // creases catch the light
+    light += (near - crease) * .45 + crease * .02;                     // creases catch the light
+    light += crumple(angle, v) * .65 * mix(1, .5, clamp(v));  // thin paper that was folded in a packet
     const seam = Math.min(...[-.62, .05, .7].map((s) => Math.abs(angle - s - (v - .5) * .04)));
     light -= .1 * Math.exp(-((seam / .018) ** 2));                      // glued paper seams
     light += (Math.random() - .5) * .035;                               // paper fibres
@@ -1735,21 +2028,37 @@ function writeLantern(paper, text, sharp = 1) {          // sharp: 2 for lantern
   pen.scale(sharp, sharp);
   const words = Intl.Segmenter ? [...new Intl.Segmenter(undefined, { granularity: 'word' }).segment(text)].map((s) => s.segment) : text.split(/(?<= )/);
   const parts = words.flatMap((word) => word.length > 18 ? word.match(/.{1,14}/gu) : word);    // very long words continue on the next line
-  let size = 64, lines;
+  let size = 84, lines;
   for (; size > 15; size -= 1) {                       // the biggest writing that fits
-    pen.font = `700 ${size}px "Albert Sans", "Noto Sans Khmer", sans-serif`;
+    pen.font = `${size}px "Caveat Brush", "Noto Sans Khmer", sans-serif`;
     lines = [''];
     for (const part of parts) {
       if (pen.measureText(lines.at(-1) + part.trimEnd()).width > wide && lines.at(-1).trim()) lines.push('');
       lines[lines.length - 1] += lines.at(-1) ? part : part.trimStart();
     }
-    if (lines.length * size * 1.2 < 190 && lines.every((l) => pen.measureText(l.trim()).width <= wide)) break;
+    if (lines.length * size * 1.05 < 190 && lines.every((l) => pen.measureText(l.trim()).width <= wide)) break;
   }
   pen.textAlign = 'center';
   pen.textBaseline = 'middle';
-  pen.fillStyle = '#1c0600';
-  lines.forEach((line, i) => pen.fillText(line.trim(), W / 2, 168 + (i - (lines.length - 1) / 2) * size * 1.2, wide));
-  ctx.globalAlpha = .93;
+  pen.fillStyle = '#2a0d04';
+  pen.shadowColor = 'rgba(60, 16, 4, .7)';              // ink soaks a little into the paper
+  pen.shadowBlur = 2.5 * sharp;
+  lines.forEach((line, i) => {                          // written by hand: never quite straight
+    pen.save();
+    pen.translate(W / 2, 168 + (i - (lines.length - 1) / 2) * size * 1.05);
+    pen.rotate(rand(-.045, .03));
+    pen.fillText(line.trim(), 0, 0, wide);
+    pen.restore();
+  });
+  // The brush runs dry in places, and the flame shines through
+  pen.shadowBlur = 0;
+  pen.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 70; i++) {
+    pen.globalAlpha = rand(.06, .22);
+    pen.fillRect(rand(30, W - 60), rand(70, 270), rand(12, 50), rand(.5, 1.6));
+  }
+  ctx.globalAlpha = .9;
+  ctx.globalCompositeOperation = 'multiply';            // folds of the paper stay visible under the ink
   const R = 128;
   for (let x = W / 2 - 114; x < W / 2 + 114; x += 1 / sharp) {    // one column at a time, round the curve
     const bend = Math.asin((x - W / 2) / R), from = W / 2 + bend * R * .93;
@@ -1779,6 +2088,17 @@ function flight({ from, line, vanish, speed }, t) {
 }
 const OUT = .11;
 
+/** A random place across the whole screen (0 to 1), not close to the last ones so lanterns do not cover each other. */
+const lastPlaces = [];
+function anywhere(margin) {
+  const tries = Array.from({ length: 8 }, () => rand(margin, 1 - margin));
+  const room = (x) => Math.min(1, ...lastPlaces.map((p) => Math.abs(p - x)));
+  const x = tries.find((x) => room(x) > .2) ?? tries.sort((a, b) => room(b) - room(a))[0];
+  lastPlaces.push(x);
+  if (lastPlaces.length > 2) lastPlaces.shift();
+  return x;
+}
+
 /** The crowd of lanterns in the sky: large ones close by, many small ones far away. */
 class LanternCrowd {
   constructor() {
@@ -1803,8 +2123,8 @@ class LanternCrowd {
     return c;
   }
 
-  /** One more lantern. With a word it is a near one, at the left or right side. */
-  release(w, h, word = null, right = false) {
+  /** One more lantern. With a word it is a near one. */
+  release(w, h, word = null) {
     const near = word ? 1 : Math.random() ** 1.9, depth = rand(.82, 1.1), dense = fx.dpr;
     const size = word ? (PHONE ? 74 : 116) * depth * mix(1, 1.7, longText(word)) : mix(15, PHONE ? 46 : 78, near);
     let images = pick(this.sprites);
@@ -1814,22 +2134,24 @@ class LanternCrowd {
     }
     this.list.push({
       near, size, images, age: 0,
-      x: (word ? (PHONE ? (right ? rand(.8, .87) : rand(.13, .2)) : right ? rand(.83, .93) : rand(.07, .17)) : rand(-.05, 1)) * w,
+      x: (word ? anywhere(size * .6 / w) : rand(-.05, 1)) * w,
       path: { from: near > .3 ? h + size : h * rand(.74, 1), line: h * rand(.38, .52), vanish: h * rand(.02, .2), speed: size * .55 + 11 },    // far ones start at the horizon
       wind: word ? 1 : mix(2, 9, near), swing: rand(.35, .7), phase: rand(0, TAU), beat: rand(5, 9),
     });
     this.list.sort((a, b) => a.near - b.near);
   }
 
-  draw(ctx, dt, w, h, quality) {
+  /** Far lanterns go on `back`, behind the fireworks; near ones on `front`. */
+  draw(back, front, dt, w, h, quality) {
     this.time += dt;
     this.next -= dt;
     if (this.next <= 0 && this.list.length < 90 && this.list.filter((p) => p.scale > .45).length < this.max * quality) {
       this.release(w, h);
       this.next = this.time < 14 ? rand(.15, .45) : rand(.5, 1.3);                  // many together at first
     }
-    ctx.imageSmoothingEnabled = true;
+    back.imageSmoothingEnabled = front.imageSmoothingEnabled = true;
     for (const p of this.list) {
+      const ctx = p.near > .3 ? front : back;
       p.age += dt;
       const { y, scale } = flight(p.path, p.age), size = p.size * scale;
       p.scale = scale;
@@ -1838,6 +2160,7 @@ class LanternCrowd {
       const left = clamp((scale - OUT) / .07), dying = left < 1 ? left * (.65 + .35 * Math.sin(p.age * 17 + p.phase)) : 1;
       const seen = Math.min(1, p.age / 2) * mix(.62, 1, p.near) * dying;
       const flame = .82 + .1 * Math.sin(p.age * p.beat + p.phase) + .08 * Math.sin(p.age * p.beat * 2.7);
+      p.y = y; p.seen = seen * flame;                                                // for the mirror in the river
       const glow = Math.max(9, size * 3.1);
       ctx.globalAlpha = seen * flame * mix(.95, .42, clamp(size / 22));             // far away only the light is left
       ctx.drawImage(this.halo, p.x - glow / 2, y - glow * .42, glow, glow);
@@ -1852,7 +2175,7 @@ class LanternCrowd {
       ctx.translate(-p.x, -y);
     }
     this.list = this.list.filter((p) => p.scale > OUT && p.x < w + p.size * 2);
-    ctx.globalAlpha = 1;
+    back.globalAlpha = front.globalAlpha = 1;
   }
 }
 
@@ -1865,7 +2188,7 @@ const wishes = {
       const text = WISHES[line++ % WISHES.length];
       $('#wishLine').replaceChildren(Object.assign(document.createElement('span'), { textContent: text, lang: /[\u1780-\u17ff]/.test(text) ? 'km' : 'en' }));
     };
-    const send = () => { if (!document.hidden) fx.lanterns.release(fx.w, fx.h, LANTERN_WORDS[word % LANTERN_WORDS.length], word++ % 2); };
+    const send = () => { if (!document.hidden) fx.lanterns.release(fx.w, fx.h, LANTERN_WORDS[word++ % LANTERN_WORDS.length]); };
     // The first wish waits for the big 2027
     this.opening = setTimeout(() => { say(); this.lines = setInterval(say, 4.6 * SECOND); }, 3 * SECOND);
     if (REDUCED) return;
@@ -1886,12 +2209,12 @@ const wishes = {
   },
 
   /** The visitor's own wish: a big lantern in front of everything. */
-  lantern(text, right) {
+  lantern(text) {
     const el = document.createElement('div'), body = document.createElement('div');
     el.className = 'lantern';
     el.append(body);
     const long = longText(text);                        // big ones also fly slower, so there is time to read
-    const look = { x: right ? '76%' : '24%', w: `${PHONE ? mix(8, 15, long) : mix(11, 21, long)}rem`, beat: `${rand(-3, 0)}s` };
+    const look = { x: `${anywhere(.1) * 100}%`, w: `${PHONE ? mix(8, 15, long) : mix(11, 21, long)}rem`, beat: `${rand(-3, 0)}s` };
     // Shrunk once to the size it is shown at, so the browser has less to do in every frame
     const full = writeLantern(pick(preparePapers()), text, 2), wide = Math.min(full.width, Math.round(parseFloat(look.w) * 16 * Math.min(2, devicePixelRatio || 1)));
     const shown = makeCanvas(wide, Math.round(wide * LANTERN.H / LANTERN.W)), pen = shown.getContext('2d');
@@ -1909,22 +2232,22 @@ const wishes = {
       frames.push({ transform: `translate(${drift * (1 - scale)}px, ${y - tall / 2}px) scale(${scale * .97 + .03})`, opacity: Math.min(1, t, Math.max(0, (scale - OUT) / .07)) });
       if (scale <= OUT) break;
     }
-    el.animate(frames, { duration: frames.length * 250, fill: 'both' }).onfinish = () => el.remove();
+    el.animate(frames, { duration: frames.length * 250 / SHOW_SPEED, fill: 'both' }).onfinish = () => el.remove();
   },
 
   /** The visitor's wish: it stays on this page and is not saved or sent anywhere. */
   make(text) {
     if (!text) return;
-    this.right = !this.right;
     $('#wishSent').textContent = 'Your wish is flying into 2027 ✨';
     if (REDUCED) return;
-    this.lantern(text, this.right);
+    this.lantern(text);
     for (const x of [.2, .5, .8]) fx.launch(x * fx.w, rand(.1, .25) * fx.h, { flame: 'gold', r: .15 });
   },
 };
 
 // Painted while the page is quiet, so midnight does not have to wait for it
 (window.requestIdleCallback ?? setTimeout)(preparePapers);
+document.fonts?.load('40px "Caveat Brush"').catch(() => {});      // the writing on the lanterns
 
 const countdown = new Countdown($('#timer'), {
   onTick(left, now) {
@@ -1943,7 +2266,6 @@ const countdown = new Countdown($('#timer'), {
   onZero() {
     $('#targetNote').textContent = 'It is 2027 where you are. Happy New Year!';
     $('#orbitTitle').textContent = 'One lap of the Sun, complete';
-    $('#previewBtn').lastChild.textContent = 'Replay the celebration';
     celebration.start();
   },
 });
@@ -1965,7 +2287,7 @@ function bindControls() {
     if (audio.toggleMusic() && audio.muted) setMuted(false);
   });
   $('#muteBtn').addEventListener('click', () => setMuted(!audio.muted));
-  $('#sceneBtn').addEventListener('click', () => { $('#sceneName').textContent = sky.nextScene(); });
+  $('#sceneBtn').addEventListener('click', () => sky.nextScene());
 
   const full = $('#fullscreenBtn');
   if (!document.fullscreenEnabled) full.hidden = true;      // e.g. Safari on iPhone
@@ -1975,7 +2297,6 @@ function bindControls() {
     setButton(full, { icon: on ? 'fa-compress' : 'fa-expand', label: on ? 'Exit fullscreen' : 'Enter fullscreen', pressed: on });
   });
 
-  $('#previewBtn').addEventListener('click', () => { audio.unlock(); celebration.start({ preview: !countdown.finished }); });
   $('#wishForm').addEventListener('submit', (e) => {
     e.preventDefault();
     wishes.make($('#wishInput').value.trim());
@@ -1988,7 +2309,7 @@ function bindControls() {
   });
 
   // The first interaction anywhere allows the midnight sound to play later.
-  for (const type of ['pointerup', 'keydown']) addEventListener(type, (e) => { if (!e.target.closest?.('#musicBtn')) audio.unlock(); }, { once: true });
+  for (const type of ['pointerup', 'keydown']) addEventListener(type, (e) => { $('#soundHint').hidden = true; if (!e.target.closest?.('#musicBtn')) audio.unlock(); }, { once: true });
 
   addEventListener('pointermove', (e) => {
     if (REDUCED) return;
@@ -2022,6 +2343,9 @@ function bindControls() {
   });
 }
 
+/** Speed of the fireworks and lanterns: 1 is normal, .8 is calmer. The clock and the song are not changed. */
+const SHOW_SPEED = .8;
+
 /** One loop drives both canvases; resolution drops only if frames stay slow. */
 function startLoop() {
   let last = performance.now(), average = 16, settled = 0, skyTime = 0, frames = 0;
@@ -2041,11 +2365,11 @@ function startLoop() {
       sky.setResolution();
       settled = 0;
     }
-    // Behind the fireworks the sky is nearly black: a few updates a second are enough.
+    // Behind the fireworks a few updates a second are enough; without a graphics chip only while the background changes.
     skyTime += dt;
-    if (!REDUCED && (!party || (!fx.soft && ++frames % 6 === 0))) { sky.update(skyTime); sky.draw(skyTime); skyTime = 0; }
+    if (!REDUCED && (!party || (fx.soft ? sky.fade < 1 : ++frames % (sky.night ? 6 : 2) === 0))) { sky.update(skyTime); sky.draw(skyTime); skyTime = 0; }
     else if (party && fx.soft) skyTime = 0;
-    fx.frame(dt);
+    fx.frame(dt * SHOW_SPEED);
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);

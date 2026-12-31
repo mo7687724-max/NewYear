@@ -68,19 +68,25 @@ body {
   to   { transform: translate3d(1.8%, 1.4%, 0) scale(1.07); }
 }
 
-#sky, #fx { position: absolute; inset: 0; width: 100%; height: 100%; }
-#fx, #fxGlow { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1040; pointer-events: none; }
+/* Midnight sky over Phnom Penh: the first scene */
+#midnight { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 1.4s ease; }
+#midnight.is-ready.is-on { opacity: 1; }
 
-/* Night falls behind the fireworks (under #fx, so the sparks stay bright) */
+#sky, #fx { position: absolute; inset: 0; width: 100%; height: 100%; }
+#fxFront[hidden] { display: none; }
+#fx, #fxGlow, #fxFront { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1040; pointer-events: none; }
+
+/* A little darker behind the fireworks, so the sparks and words stay clear */
 .universe::after {
   content: "";
   position: absolute;
   inset: 0;
   opacity: 0;
-  background: linear-gradient(rgba(3, 4, 12, .93), rgba(9, 9, 24, .9) 65%, rgba(24, 17, 30, .86));
+  background: rgba(2, 4, 14, .18);
   transition: opacity 1.2s ease;
 }
 .celebrating .universe::after { opacity: 1; }
+.celebrating .universe:has(#midnight:not(.is-on))::after { background: rgba(2, 4, 14, .5); }
 
 /* 3. Navigation ---------------------------------------------------------- */
 .site-nav { padding-block: .9rem; background: linear-gradient(rgba(4, 3, 13, .7), transparent); transition: background-color .4s, padding .4s; }
@@ -122,6 +128,10 @@ main, .site-footer { transition: opacity .8s ease; }
   color: var(--ink-soft);
 }
 .hero-title .welcome { display: block; font-size: clamp(1.55rem, 5.4vw, 4.5rem); text-shadow: 0 0 34px rgba(155, 123, 255, .55); }
+
+/* Small words stay readable over the city lights */
+.hero-foot .subtitle, .hero-foot .target, .celebration .after p { text-shadow: 0 0 3px #04030d, 0 0 6px #04030d, 0 0 12px #04030d, 0 0 22px #04030d; }
+.hero-foot .target.target { color: #fff; }
 
 /* Gold neon tube: bright rim, warm body, wide amber spill */
 .year-glow, .year-roll {
@@ -337,13 +347,15 @@ main, .site-footer { transition: opacity .8s ease; }
 @keyframes flame { 0%, 100% { opacity: .85; } 13% { opacity: 1; } 27% { opacity: .78; } 41% { opacity: .95; } 58% { opacity: .72; } 74% { opacity: 1; } 88% { opacity: .8; } }
 
 /* Without a graphics chip, drop effects that would slow the fireworks */
-.soft.celebrating .universe canvas { display: none; }
+.soft.celebrating .nebula { animation: none; }
+.soft.celebrating .nebula:not(.is-on), .soft.celebrating .universe:has(#midnight.is-on) #sky { display: none; }
 .soft .year-roll { animation: none; }
 .soft .lantern > div, .soft .lantern > div::before { animation: none; }
 
 /* 8. Footer -------------------------------------------------------------- */
 .site-footer { padding: 4rem 1rem 7rem; text-align: center; background: linear-gradient(transparent, rgba(4, 3, 13, .85) 60%); }
 .site-footer p { margin: 0 0 .4rem; color: var(--ink-soft); }
+.site-footer .credit a { color: inherit; }
 .site-footer .see-you { color: var(--ink); font-size: 1.2rem; }
 
 /* 9. Responsive & motion preferences ------------------------------------- */
@@ -393,7 +405,7 @@ main, .site-footer { transition: opacity .8s ease; }
   .hero-title .goodbye { font-size: .8rem; margin-bottom: .2em; }
   .hero-foot .subtitle { font-size: .95rem; margin: 0; }
   .hero-foot .target { font-size: .85rem; margin: 0; }
-  #previewBtn { display: none; }
+  #soundHint { display: none; }
   .hero-title .welcome { font-size: 1.6rem; }
   .year-roll { font-size: 5rem; }
   .celebration .message { font-size: 2rem; }
