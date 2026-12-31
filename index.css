@@ -313,77 +313,33 @@ main, .site-footer { transition: opacity .8s ease; }
 .celebration .after { animation: fade-in 1s 3s both; }
 .celebration .after p { font-size: clamp(1.05rem, 1.8vw, 1.3rem); margin: 1rem 0 1.25rem; text-shadow: 0 0 4px var(--void), 0 0 8px var(--void), 0 0 16px var(--void); }
 
-/* 7b. 2026 memories film -------------------------------------------------- */
-#filmBtn[hidden] { display: none; }
-.film { position: fixed; inset: 0; z-index: 1055; background: #000; color: #fff; overflow: hidden; animation: fade-in .6s both; }
-.film[hidden] { display: none; }
-.film > div { position: absolute; inset: 0; visibility: hidden; }
-.film[data-phase="days"] .film-days, .film[data-phase="year"] .film-year, .film[data-phase="words"] .film-words,
-.film[data-phase="roll"] .film-roll, .film[data-phase="out"] .film-roll { visibility: visible; }
-.film { --cream: #f6f1e7; font-family: "Archivo", "Arial Black", sans-serif; }
-.film[data-phase="out"] { animation: fade-out .8s both; }
-@keyframes fade-out { to { opacity: 0; } }
+/* 7b. New Year wishes: changing lines, sky lanterns, and your own wish ------ */
+#celebrationStage, .celebration .after { position: relative; z-index: 1; }
+.celebration .after .wish { min-height: 2.9em; margin: .5rem auto 0; max-width: 44rem; display: grid; place-items: center; font-family: "Albert Sans", "Noto Sans Khmer", sans-serif; font-size: clamp(1.15rem, 2.2vw, 1.65rem); font-weight: 500; line-height: 1.4; color: var(--gold); }
+.wish span { animation: wish 4.6s ease both; }
+@keyframes wish { 0% { opacity: 0; transform: translateY(.6em); } 14%, 86% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-.4em); } }
+.wish-form { display: flex; gap: .4rem; width: min(26rem, 100%); margin: 0 auto; padding: .3rem; border-radius: 99px; }
+.wish-form input { flex: 1; min-width: 0; min-height: 2.75rem; padding: 0 1rem; border: 0; border-radius: 99px; background: none; color: #fff; font: 500 1rem "Albert Sans", "Noto Sans Khmer", sans-serif; }
+.wish-form input::placeholder { color: #c9c3dc; }
+.wish-form:focus-within { border-color: var(--gold); }
+.wish-form input:focus { outline: none; }
+.wish-form button { min-height: 2.75rem; padding: 0 1.15rem; border: 0; border-radius: 99px; background: var(--gold); color: #2a1604; font-weight: 600; white-space: nowrap; }
+.wish-form button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.celebration .after .wish-sent { min-height: 1.5em; margin: .5rem 0 .75rem; font-size: 1rem; }
 
-/* Day counter over a ruler of the year */
-.film-days { display: grid; align-content: center; gap: clamp(1rem, 4vh, 2.5rem); }
-.film-date { display: flex; justify-content: center; gap: .28em; color: var(--cream); font-size: clamp(3rem, 12vw, 11rem); font-weight: 800; font-stretch: 118%; line-height: 1; text-shadow: 0 0 .35em rgba(246, 241, 231, .22); }
-.slot { position: relative; overflow: hidden; height: 1em; }
-.slot span { display: block; white-space: nowrap; }
-.slot .old { position: absolute; top: 0; right: 0; }
-#filmRuler { display: block; width: 100%; height: clamp(8rem, 30vh, 17rem); }
-
-/* The ruler's bars merge into the year */
-.film-year { display: grid; place-items: center; }
-.film-year i { position: absolute; top: calc(50% - 4vh); left: 0; width: 100%; height: 8vh; background: repeating-linear-gradient(90deg, var(--cream) 0 5px, #8d8981 5px 8px); }
-.film-year p { position: relative; margin: 0; font-size: 29vw; font-weight: 900; font-stretch: 118%; line-height: 1; color: transparent; background: repeating-linear-gradient(90deg, var(--cream) 0 4px, #55524c 4px 7px); -webkit-background-clip: text; background-clip: text; }
-.film-year p::after { content: attr(data-text); position: absolute; inset: 0; color: var(--cream); text-shadow: 0 0 .12em rgba(246, 241, 231, .25); }
-.film[data-phase="year"] .film-year i { animation: bar .75s ease-in both; }
-.film[data-phase="year"] .film-year p { animation: year-in .5s .45s cubic-bezier(.2, .8, .3, 1) both; }
-.film[data-phase="year"] .film-year p::after { animation: fade-in .35s .85s both; }
-@keyframes bar { 0% { transform: scale(.35, 1.6); opacity: .4; } 55% { transform: none; opacity: 1; filter: blur(2px); } 100% { opacity: 0; filter: blur(8px); } }
-@keyframes year-in { from { transform: scaleY(.1); opacity: 0; } }
-
-.film-words { display: grid; place-items: center; background: #000; color: #fff; }
-.film-words.is-light { background: var(--cream); color: #000; }
-.film-words p { margin: 0; font-size: clamp(3rem, 10.5vw, 10rem); font-weight: 900; font-stretch: 76%; line-height: .95; text-align: center; white-space: pre-line; }
-
-/* Full-screen photos; credits sit on a dark right edge */
-.film-photos { position: absolute; inset: 0; overflow: hidden; }
-.film-photos::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 58%, rgba(0, 0, 0, .82) 84%, #000); }
-.film-photos figure { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; visibility: hidden; font-size: clamp(1.4rem, 3vw, 2.4rem); font-weight: 700; }
-.film-photos figure.is-on { visibility: inherit; }
-.film-photos img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.film-photos .is-on .shot { animation: push 1.2s linear both; }
-@keyframes push { to { transform: scale(1.06); } }
-.film-photos .is-whole { object-fit: contain; width: 74%; }   /* whole photo, clear of the credits */
-.film-photos .fill { filter: blur(28px) brightness(.45); transform: scale(1.12); }
-.film-credits { position: absolute; inset: 0 0 0 auto; width: 27%; overflow: hidden; text-align: center; }
-.credits-list { position: absolute; inset: 0 0 auto; padding: 0 .75rem; font-size: clamp(.72rem, 1.15vw, 1.2rem); font-weight: 800; font-stretch: 112%; line-height: 1.3; text-transform: uppercase; text-shadow: 0 1px 6px #000; }
-.credits-list h2 { margin: 0 0 2em; font: inherit; font-size: 1.2em; }
-.credits-list h2:last-child { margin: 2.5em 0 0; }
-.credits-list p { margin: 0 0 1.7em; }
-.credits-list b { display: block; font-weight: inherit; }
-.film-skip { position: absolute; top: 1rem; right: 1rem; min-height: 2.75rem; padding: 0 1.2rem; border: 1px solid rgba(255, 255, 255, .35); border-radius: 99px; background: rgba(0, 0, 0, .65); color: #fff; }
-.film-on .dock { opacity: .3; transition: opacity .25s; }
-.film-on .dock:hover, .film-on .dock:focus-within { opacity: 1; }
-@media (max-aspect-ratio: 1/1) {
-  .film-photos .is-whole { width: 100%; height: 56%; }         /* phones: photo above, credits below */
-  .film-credits { inset: 56% 0 0; width: 100%; }
-  .film-photos::after { background: linear-gradient(transparent 48%, rgba(0, 0, 0, .85) 60%, #000); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .film-credits { overflow-y: auto; }
-  .credits-list { position: static; padding-block: 4rem 6rem; }
-}
-
-/* 7c. Picture firework --------------------------------------------------- */
-#fxPicture { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1041; pointer-events: none; }
-.celebration > * { transition: opacity .6s ease; }
-.picture-on .celebration > * { opacity: 0; pointer-events: none; animation: none; }
+.lanterns { position: fixed; inset: 0; z-index: 2; overflow: hidden; pointer-events: none; }
+.lantern { position: absolute; top: 0; left: clamp(var(--w) / 2 + .5rem, var(--x), 100% - var(--w) / 2 - .5rem); width: var(--w); margin-left: calc(var(--w) / -2); }
+.lantern > div { transform-origin: 50% 20%; animation: sway 6s ease-in-out var(--beat) infinite alternate; }
+.lantern canvas { display: block; width: 100%; }
+/* Warm light in the air around it, trembling with the flame */
+.lantern > div::before { content: ""; position: absolute; inset: -45% -65%; background: radial-gradient(closest-side, rgba(255, 150, 50, .42), rgba(255, 120, 30, .13) 50%, transparent); animation: flame 1.7s linear var(--beat) infinite; }
+@keyframes sway { from { transform: rotate(-3.5deg) translateX(-4%); } to { transform: rotate(3.5deg) translateX(4%); } }
+@keyframes flame { 0%, 100% { opacity: .85; } 13% { opacity: 1; } 27% { opacity: .78; } 41% { opacity: .95; } 58% { opacity: .72; } 74% { opacity: 1; } 88% { opacity: .8; } }
 
 /* Without a graphics chip, drop effects that would slow the fireworks */
 .soft.celebrating .universe canvas { display: none; }
 .soft .year-roll { animation: none; }
+.soft .lantern > div, .soft .lantern > div::before { animation: none; }
 
 /* 8. Footer -------------------------------------------------------------- */
 .site-footer { padding: 4rem 1rem 7rem; text-align: center; background: linear-gradient(transparent, rgba(4, 3, 13, .85) 60%); }
@@ -408,6 +364,8 @@ main, .site-footer { transition: opacity .8s ease; }
 
 /* Short screens: trim spacing so the timer keeps its exact centre */
 @media (max-height: 700px) {
+  .year-roll { font-size: min(12vw, 19vh); }
+  .celebration .after .wish { min-height: 1.5em; }
   :root { --edge: 4.25rem; }
   .hero { gap: .9rem; }
   .hero-foot .target { margin-bottom: .6rem; }

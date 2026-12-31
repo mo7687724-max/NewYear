@@ -1055,123 +1055,6 @@ class SoftShells {
   }
 }
 
-/* A firework that bursts straight into a picture made of coloured sparks, then falls apart */
-// More than one: they take turns. A PNG with a transparent background shows only its subject.
-const PICTURES = ['firework-picture.png'];
-
-class PictureFirework {
-  constructor(before, soft) {
-    this.grid = PHONE ? 92 : soft ? 112 : 150;          // sparks across the picture
-    this.detail = soft ? 360000 : 900000;               // pixels to draw them with
-    this.power = soft ? 8.5 : 15;                       // brightness of each spark
-    const canvas = document.createElement('canvas');
-    canvas.id = 'fxPicture';
-    canvas.setAttribute('aria-hidden', 'true');
-    before.after(canvas);
-    this.sheet = new LightSheet(canvas);
-    this.active = false;
-    this.ready = false;
-    this.turn = 0;
-    this.prepare();
-  }
-
-  /** Loads the next picture and reads the colour of every spark from it. */
-  async prepare() {
-    this.ready = false;
-    const img = new Image();
-    img.src = PICTURES[this.turn++ % PICTURES.length];
-    try { await img.decode(); } catch { return; }        // missing picture: no picture firework
-    const N = this.grid, c = makeCanvas(N, N), ctx = c.getContext('2d', { willReadFrequently: true });
-    const side = Math.min(img.naturalWidth, img.naturalHeight);
-    ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, N, N);
-    let data = null;
-    try { ({ data } = ctx.getImageData(0, 0, N, N)); } catch { /* opened as a file: gold sparks instead */ }
-    // Stretch the picture's own dark-to-bright range: sparks can only show light.
-    let low = 0, high = 255;
-    if (data) {
-      const levels = Array.from({ length: N * N }, (_, i) => i).filter((i) => data[i * 4 + 3] > 127).map((i) => Math.max(data[i * 4], data[i * 4 + 1], data[i * 4 + 2])).sort((a, b) => a - b);
-      low = levels[Math.floor(levels.length * .04)];
-      high = Math.max(low + 40, levels[Math.floor(levels.length * .96)]);
-    }
-    const solid = (x, y) => x >= 0 && y >= 0 && x < N && y < N && (!data || data[(y * N + x) * 4 + 3] > 127);
-    this.sparks = Array.from({ length: N * N }, (_, i) => {
-      const col = i % N, line = Math.floor(i / N);
-      if (!solid(col, line)) return null;
-      const wobble = .3 / N, u = (i % N + .5) / N - .5 + rand(-wobble, wobble), v = (Math.floor(i / N) + .5) / N - .5 + rand(-wobble, wobble);
-      const color = data ? [0, 1, 2].map((n) => clamp((data[i * 4 + n] - low) / (high - low)) ** 1.55 * 1.5 + .008) : [1, .7, .3];
-      // Gold outline, so dark hair or clothes still stand out from the night
-      const rim = !solid(col - 1, line) || !solid(col + 1, line) || !solid(col, line - 1);
-      if (rim) [1, .66, .26].forEach((c, n) => { color[n] = Math.max(color[n], c); });
-      return { rim, u, v, color, star: Math.random() < .2 ? rand(1.1, 2.8) : rand(.03, .2), pace: rand(2.5, 4), phase: rand(0, TAU), rate: rand(9, 26), burn: rand(0, .9), ax: rand(-1, 1), ay: rand(-1, .4) };
-    }).filter((p) => p && p.v < .5 - Math.random() ** 2 * .16);    // the bottom edge thins out
-    this.rim = this.sparks.filter((p) => p.rim);
-    this.drips = [];
-    this.ready = true;
-  }
-
-  start(x, y) {
-    if (!this.ready) return;
-    this.ready = false;
-    this.active = true;
-    this.age = 0;
-    this.x = x;
-    this.y = y;
-    this.size = Math.min(innerHeight * .8, innerWidth * .98);
-    this.drips.length = 0;
-    this.sheet.resize(innerWidth, innerHeight, this.detail);
-    this.y += innerHeight * .03;
-    document.body.classList.add('picture-on');
-  }
-
-  stop() {
-    if (!this.active) return;
-    this.active = false;
-    this.sheet.clear();
-    document.body.classList.remove('picture-on');
-    this.prepare();
-  }
-
-  frame(dt) {
-    if (!this.active) return;
-    const t = this.age += dt, { sheet, size } = this, { scale } = sheet;
-    const FORMED = 1.3, APART = 5.6, END = 8;            // seconds after the burst
-    if (t > END) { this.stop(); return; }
-    if (t > APART + 1.9) document.body.classList.remove('picture-on');
-    const formed = clamp((t - .35) / (FORMED - .35)), settle = formed * formed * (3 - 2 * formed), away = Math.max(0, t - APART);
-    const steady = (1 - Math.exp(-dt / .12)) * this.power, heat = Math.exp(-t * 3), swell = size * (1 + .012 * t), sag = size * .0016 * t * t;
-    for (const p of this.sparks) {
-      const reach = 1 - Math.exp(-p.pace * t), loose = Math.max(0, away - p.burn * .7);
-      const fade = loose ? Math.max(0, 1 - loose / 1.5) : 1;
-      if (!fade) continue;
-      const x = this.x + p.u * swell * reach + p.ax * loose * size * .1;
-      const y = this.y + p.v * swell * reach + sag + p.ay * loose * size * .05 + loose * loose * size * .22;
-      const twinkle = .8 + .2 * Math.sin(t * p.rate + p.phase), e = mix(p.star, loose ? steady * .5 : steady, settle) * fade * twinkle;
-      const warm = Math.max(1 - settle, loose ? Math.min(.85, loose) * .8 : 0);       // gold while flying, then its own colour
-      sheet.add(x * scale, y * scale, mix(p.color[0], 1, warm) * e, mix(p.color[1], .62 + heat * .35, warm) * e, mix(p.color[2], .24 + heat * .6, warm) * e);
-    }
-    if (t > FORMED && t < APART) {
-      // It keeps burning: glints across it, and embers dripping from its rim
-      const glint = clamp((t - FORMED) * 2);
-      for (let i = Math.round(this.sparks.length * .003); i > 0; i--) {
-        const p = pick(this.sparks), e = rand(1, 3) * glint, bright = Math.max(...p.color);
-        sheet.add((this.x + p.u * swell) * scale, (this.y + p.v * swell + sag) * scale, (p.color[0] + bright * .3) * e, (p.color[1] + bright * .25) * e, (p.color[2] + bright * .2) * e);
-      }
-      for (let i = this.rim.length && dt * 110 + Math.random(); i > 1; i--) {
-        const p = pick(this.rim);
-        this.drips.push({ x: this.x + p.u * swell, y: this.y + p.v * swell + sag, vx: p.u * rand(10, 70), vy: rand(-10, 25), life: rand(.7, 1.9), age: 0 });
-      }
-    }
-    this.drips = this.drips.filter((p) => (p.age += dt) < p.life);
-    for (const p of this.drips) {
-      p.vy += 70 * dt; p.x += p.vx * dt; p.y += p.vy * dt;
-      const left = 1 - p.age / p.life, e = 2.6 * left * (.7 + .3 * Math.sin(p.age * 30 + p.life * 50));
-      sheet.add(p.x * scale, p.y * scale, e, e * mix(.4, .78, left), e * .35 * left);
-    }
-    const linger = mix(.24, .12, away ? 0 : settle);
-    sheet.paint(dt, [linger, linger * mix(.75, 1, settle), linger * mix(.55, 1, settle)]);
-  }
-}
-
 class Effects {
   constructor(canvas) {
     this.canvas = canvas;
@@ -1192,7 +1075,6 @@ class Effects {
       this.shells = new SoftShells(plain);
       document.body.classList.add('soft');
     }
-    this.picture = new PictureFirework(this.glow, this.soft);
     this.trail = [];
     this.rockets = [];
     this.flashes = [];
@@ -1203,7 +1085,7 @@ class Effects {
   }
 
   resize() {
-    this.dpr = this.soft ? .4 : Math.min(devicePixelRatio || 1, 1.5);
+    this.dpr = this.soft ? .7 : Math.min(devicePixelRatio || 1, 1.5);
     this.w = innerWidth;
     this.h = innerHeight;
     this.canvas.width = this.w * this.dpr;
@@ -1230,23 +1112,10 @@ class Effects {
   /* Fireworks ------------------------------------------------------------- */
   launch(x = rand(.12, .88) * this.w, targetY = (PHONE ? rand(.07, .24) : rand(.08, .4)) * this.h, burst = {}) {
     const gravity = 420, rise = this.h - targetY;
-    this.rockets.push({ x, y: this.h, vx: burst.picture ? 0 : rand(-35, 35), vy: -Math.sqrt(2 * gravity * rise), g: gravity, burst });
+    this.rockets.push({ x, y: this.h, vx: rand(-35, 35), vy: -Math.sqrt(2 * gravity * rise), g: gravity, burst });
   }
 
-  /** A shell next to the picture: left or right, or above and below it on tall screens. */
-  launchBeside(side) {
-    const wide = this.w > this.h;
-    const x = wide ? (side ? rand(.84, .97) : rand(.03, .16)) : rand(.08, .92), y = wide ? rand(.08, .62) : side ? rand(.04, .14) : rand(.72, .82);
-    this.launch(x * this.w, y * this.h, { r: wide ? rand(.07, .13) : rand(.05, .09) });
-  }
-
-  explode(x, y, { type = pick(['peony', 'peony', 'chrysanthemum', 'chrysanthemum', 'willow', 'palm', 'crackle', 'ring']), r = mix(.07, .26, Math.random()), scale = 1, flame, picture = false } = {}) {
-    if (picture) {
-      this.flash(x, y, this.unit * .3, FLAME.gold);
-      this.onExplode(x / this.w, .26);
-      this.picture.start(x, y);
-      return;
-    }
+  explode(x, y, { type = pick(['peony', 'peony', 'chrysanthemum', 'chrysanthemum', 'willow', 'palm', 'crackle', 'ring']), r = mix(.07, .26, Math.random()), scale = 1, flame } = {}) {
     const kind = SHELLS[type], names = Object.keys(FLAME);
     const color = FLAME[flame ?? kind.flame ?? pick(names)];
     const size = r * scale * this.unit * 1.3;
@@ -1272,17 +1141,15 @@ class Effects {
   get unit() { return Math.sqrt(this.w * this.h); }
 
   /* Show control ---------------------------------------------------------- */
-  /** `picture`: seconds until the picture firework. */
-  startShow({ picture = 9 } = {}) {
+  startShow() {
     this.stopShow();
     if (REDUCED) return;
     this.shells.clear();
-    this.show = { time: 0, nextRocket: .5, nextPicture: picture, opening: [...OPENING] };
+    this.show = { time: 0, nextRocket: .5, opening: [...OPENING] };
   }
 
   stopShow() {
     this.show = null;
-    this.picture.stop();
     this.rockets.length = 0;
     this.dirty = true;
   }
@@ -1292,23 +1159,10 @@ class Effects {
     s.time += dt;
     s.nextRocket -= dt;
 
-    // First the full picture, then steady fireworks that calm down after a while
+    // First the opening bursts, then steady fireworks that calm down after a while
     while (s.opening[0]?.at <= s.time) {
       const b = s.opening.shift();
       this.explode(b.x * this.w, b.y * this.h, b);
-    }
-    s.nextPicture -= dt;
-    if (s.nextPicture <= 0 && this.picture.ready) {
-      this.launch(this.w / 2, this.h * .4, { picture: true });
-      s.nextPicture = 26;
-      // Rockets on both sides climb with it and burst around the boom
-      for (let i = 0; i < 6; i++) this.launchBeside(i % 2);
-      s.nextRocket = .5;
-    }
-    if (s.nextRocket <= 0 && (this.picture.active || this.rockets.some((r) => r.burst.picture))) {
-      this.launchBeside(0);
-      this.launchBeside(1);
-      s.nextRocket = rand(.4, .75);
     }
     if (s.nextRocket <= 0) {
       this.launch();
@@ -1320,18 +1174,18 @@ class Effects {
   /* Frame ----------------------------------------------------------------- */
   frame(dt) {
     if (this.show) this.runShow(dt);
-    const busy = this.trail.length || this.rockets.length || this.shells.busy || this.picture.active || this.flashes.length;
+    const busy = this.trail.length || this.rockets.length || this.shells.busy || this.flashes.length || this.lanterns;
     if (!busy && !this.dirty) return;                 // nothing on screen: no work
     const { ctx } = this;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.w, this.h);
     this.dirty = Boolean(busy);
 
+    this.lanterns?.draw(ctx, dt, this.w, this.h, this.quality);        // behind the fireworks
     ctx.globalCompositeOperation = 'lighter';
     this.drawFlashes(dt);
     this.drawRockets(dt);
     this.shells.draw(dt, this.w, this.h, this.sharp);
-    this.picture.frame(dt);
     this.drawGlow();
     this.drawTrail(dt);
     ctx.globalCompositeOperation = 'source-over';
@@ -1389,7 +1243,7 @@ class Effects {
 
   /** Light spilling into the air: a tiny copy of the fireworks, stretched back softly. */
   drawGlow() {
-    const { ctx, picture } = this;
+    const { ctx } = this;
     ctx.imageSmoothingEnabled = true;
     const spread = (halo, sheet, strength = .75) => {
       const w = sheet ? halo.width * 8 / sheet.scale : this.w, h = sheet ? halo.height * 8 / sheet.scale : this.h;
@@ -1399,7 +1253,6 @@ class Effects {
       ctx.globalAlpha = .35;                            // a second, wider and fainter ring
       ctx.drawImage(halo, -w * .012, -h * .02, w * 1.024, h * 1.04);
     };
-    if (picture.active && picture.sheet.lit) spread(picture.sheet.halo, picture.sheet, .35);
     if (this.soft) { if (this.shells.sheet.lit) spread(this.shells.sheet.halo, this.shells.sheet); return; }
     const w = Math.ceil(this.w / 12), h = Math.ceil(this.h / 12);
     this.halo ??= makeCanvas(w, h);
@@ -1786,11 +1639,11 @@ const celebration = {
     sky.targetSpeed = 9;
     fx.startShow();
     audio.celebrate();
-    film.schedule(preview);
+    wishes.start();
   },
 
   stop() {
-    film.stop({ resume: false });
+    wishes.stop();
     this.root.hidden = true;
     document.body.classList.remove('celebrating');
     this.behind.forEach((el) => { el.inert = false; });
@@ -1801,206 +1654,277 @@ const celebration = {
   },
 };
 
-/* 2026 memories film: day counter, year, title cards, photos with credits */
-const FILM = {
-  folder: 'memories/',        // 1.jpg, 2.jpg, 3.jpg … (jpg, jpeg, png or webp, no gaps)
-  max: 80,
-  startAfter: 5 * SECOND,     // fireworks first, then the film
-  days: 6.3 * SECOND,         // 1 JAN to 31 DEC
-  year: 2 * SECOND,           // big 2026
-  roll: 16 * SECOND,          // credits; longer only if there are many photos
-  photo: .45 * SECOND,        // time per photo
-  words: [                    // title cards: text, light background?, time
-    ['GOODBYE', false, .5 * SECOND], ['GOODBYE\n2026', true, SECOND],
-    ['WELCOME', false, .5 * SECOND], ['WELCOME\n2027', true, .7 * SECOND],
-  ],
-};
+/* New Year wishes. Edit these lines to say what you want. */
+const WISHES = [
+  'សួស្តីឆ្នាំថ្មី ២០២៧',
+  'May 2027 bring you good health and happiness',
+  'May your family always be safe and close',
+  'May your dreams come true this year',
+  'May every day give you a reason to smile',
+  'May your hard work bring success',
+  'May the world have more peace and love',
+  'Thank you for being here. Happy New Year!',
+];
+const LANTERN_WORDS = ['Health', 'Love', 'Peace', 'Family', 'Success', 'Happiness', 'Good luck', 'Hope', 'Friends', 'Joy'];
 
-const film = {
-  root: $('#film'),
-  photos: [],
-  timers: [],
+/* A paper sky lantern, painted once: thin creased paper lit from inside by a flame, seen a little from below */
+const LANTERN = { W: 300, H: 400, rim: 356, open: 86, tilt: 19 };   // rim: height of the opening, open: half its width
 
-  /** Finds the numbered photos; a web page cannot list a folder by itself. */
-  async load() {
-    // Fetch the film's font now, so the first frame already has it.
-    for (const f of ['800 1em Archivo', '900 1em Archivo']) document.fonts?.load(f).catch(() => {});
-    const probe = (src) => new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => resolve(src);
-      img.onerror = reject;
-      img.src = src;
+function paintLantern() {
+  const { W, H, rim, open, tilt } = LANTERN, c = makeCanvas(W, H), ctx = c.getContext('2d'), img = ctx.createImageData(W, H);
+  // Smooth random folds: a few soft waves at random places
+  const waves = Array.from({ length: 9 }, (_, i) => ({ fx: rand(1, 3 + i * 1.5), fy: rand(-5, 5), p: rand(0, TAU), a: rand(.5, 1) / (1 + i * .35) }));
+  const folds = (x, y) => waves.reduce((sum, w) => sum + Math.sin(x * w.fx + y * w.fy + w.p) * w.a, 0) / 3;
+  const ramp = [[46, 10, 4], [120, 32, 8], [204, 78, 18], [246, 136, 40], [255, 194, 98], [255, 238, 188]];
+  const top = 12, tall = rim - top;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const v = (y - top) / tall, dx = x + .5 - W / 2;
+    if (v < 0) continue;
+    // Outline: a rounded crown, widest near the top, narrowing to the opening
+    const dome = v < .24 ? Math.sqrt(1 - ((.24 - v) / .24) ** 2.3) : 1;
+    let half = mix(136, open, Math.max(0, (v - .2) / .8) ** 1.35) * dome;
+    if (v > 1) half = open * Math.sqrt(Math.max(0, 1 - ((y - rim) / tilt) ** 2));
+    else half += Math.sin(v * 9 + (dx > 0 ? 1 : 4)) * 1.6 * dome * Math.min(1, (1 - v) * 8);
+    const edge = clamp(half - Math.abs(dx) + .5);
+    if (!edge) continue;
+    const u = clamp(dx / Math.max(1, half), -1, 1), i = (y * W + x) * 4;
+    const inside = ((dx / open) ** 2 + ((y - rim) / tilt) ** 2) < 1;
+    const angle = Math.asin(u * .98);
+    const crease = folds(angle * 2, v * 3), near = folds(angle * 2 + .05, v * 3 + .02);
+    // Light from the flame: strongest low in the middle, weaker up and towards the edges
+    const away = Math.hypot(dx / 150, (y - rim + 40) / 330);
+    let light = 1.0 * Math.exp(-away * away * 1.15) + .1;
+    light *= mix(.62, 1, Math.sqrt(1 - u * u));
+    light += (near - crease) * .75 + crease * .02;                     // creases catch the light
+    const seam = Math.min(...[-.62, .05, .7].map((s) => Math.abs(angle - s - (v - .5) * .04)));
+    light -= .1 * Math.exp(-((seam / .018) ** 2));                      // glued paper seams
+    light += (Math.random() - .5) * .035;                               // paper fibres
+    if (inside) light = .8 + .3 * Math.exp(-((dx / 42) ** 2));          // the glowing inner wall
+    const at = clamp(light) * (ramp.length - 1), n = Math.min(ramp.length - 2, Math.floor(at));
+    for (let k = 0; k < 3; k++) img.data[i + k] = mix(ramp[n][k], ramp[n + 1][k], at - n);
+    img.data[i + 3] = 255 * edge * mix(.9, 1, clamp(light));
+  }
+  ctx.putImageData(img, 0, 0);
+  // Bamboo ring, the wires that hold the burner, and the flame
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#6b2c0c';
+  ctx.beginPath(); ctx.ellipse(W / 2, rim, open, tilt, 0, 0, TAU); ctx.stroke();
+  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = 'rgba(90, 36, 10, .8)';
+  ctx.beginPath(); ctx.moveTo(W / 2 - open, rim); ctx.lineTo(W / 2 + open, rim); ctx.moveTo(W / 2 - 20, rim - tilt); ctx.lineTo(W / 2 + 20, rim + tilt); ctx.stroke();
+  ctx.fillStyle = '#3a1606';
+  ctx.beginPath(); ctx.ellipse(W / 2, rim + 1, 15, 5, 0, 0, TAU); ctx.fill();
+  ctx.globalCompositeOperation = 'lighter';
+  const blaze = ctx.createRadialGradient(W / 2, rim - 16, 0, W / 2, rim - 16, 60);
+  blaze.addColorStop(0, 'rgba(255, 240, 190, .95)'); blaze.addColorStop(.25, 'rgba(255, 200, 100, .5)'); blaze.addColorStop(1, 'rgba(255, 140, 40, 0)');
+  ctx.fillStyle = blaze;
+  ctx.fillRect(0, rim - 80, W, 124);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = '#fffbe6';
+  ctx.beginPath(); ctx.moveTo(W / 2, rim - 40); ctx.quadraticCurveTo(W / 2 + 17, rim - 8, W / 2, rim); ctx.quadraticCurveTo(W / 2 - 17, rim - 8, W / 2, rim - 40); ctx.fill();
+  return c;
+}
+
+/** The painted lantern with words written on it in ink, bent around the paper. */
+function writeLantern(paper, text, sharp = 1) {          // sharp: 2 for lanterns shown large
+  const { W, H } = LANTERN, c = makeCanvas(W * sharp, H * sharp), ctx = c.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.scale(sharp, sharp);
+  ctx.drawImage(paper, 0, 0);
+  const ink = makeCanvas(W * sharp, H * sharp), pen = ink.getContext('2d'), wide = 204;
+  pen.scale(sharp, sharp);
+  const words = Intl.Segmenter ? [...new Intl.Segmenter(undefined, { granularity: 'word' }).segment(text)].map((s) => s.segment) : text.split(/(?<= )/);
+  const parts = words.flatMap((word) => word.length > 18 ? word.match(/.{1,14}/gu) : word);    // very long words continue on the next line
+  let size = 64, lines;
+  for (; size > 15; size -= 1) {                       // the biggest writing that fits
+    pen.font = `700 ${size}px "Albert Sans", "Noto Sans Khmer", sans-serif`;
+    lines = [''];
+    for (const part of parts) {
+      if (pen.measureText(lines.at(-1) + part.trimEnd()).width > wide && lines.at(-1).trim()) lines.push('');
+      lines[lines.length - 1] += lines.at(-1) ? part : part.trimStart();
+    }
+    if (lines.length * size * 1.2 < 190 && lines.every((l) => pen.measureText(l.trim()).width <= wide)) break;
+  }
+  pen.textAlign = 'center';
+  pen.textBaseline = 'middle';
+  pen.fillStyle = '#1c0600';
+  lines.forEach((line, i) => pen.fillText(line.trim(), W / 2, 168 + (i - (lines.length - 1) / 2) * size * 1.2, wide));
+  ctx.globalAlpha = .93;
+  const R = 128;
+  for (let x = W / 2 - 114; x < W / 2 + 114; x += 1 / sharp) {    // one column at a time, round the curve
+    const bend = Math.asin((x - W / 2) / R), from = W / 2 + bend * R * .93;
+    ctx.drawImage(ink, from * sharp, 0, 1, H * sharp, x, -9 * (1 - Math.cos(bend)) * 1.4, 1 / sharp, H);
+  }
+  return c;
+}
+
+/** 0 for a word or two, up to 1 for a long text: longer texts get bigger lanterns. */
+const longText = (text) => clamp(([...text].length - 12) / 88) ** .7;
+
+const lanternPapers = [];
+function preparePapers() {
+  while (lanternPapers.length < 3) lanternPapers.push(paintLantern());
+  return lanternPapers;
+}
+
+/**
+ * Where a lantern is after `t` seconds. It climbs steadily, and above `line` it also drifts away from us:
+ * slower and smaller, towards a far point at `vanish`. `scale` 1 is close by, OUT is only a dot of light.
+ */
+function flight({ from, line, vanish, speed }, t) {
+  const climb = Math.max(0, (from - line) / speed), start = Math.min(from, line);
+  if (t < climb) return { y: from - speed * t, scale: 1 };
+  const far = Math.max(speed / (start - vanish), .15) * (t - climb);
+  return { y: vanish + (start - vanish) / (1 + far), scale: 1 / (1 + far * far / (1 + far)) };
+}
+const OUT = .11;
+
+/** The crowd of lanterns in the sky: large ones close by, many small ones far away. */
+class LanternCrowd {
+  constructor() {
+    this.max = PHONE ? 20 : fx.soft ? 30 : 38;
+    this.list = [];
+    this.time = 0;
+    this.next = 2.2;                                    // seconds until the first one
+    // The same lantern in a few sizes: small copies are sharper and faster to draw
+    this.sizes = [10, 20, 36, 64, 110];
+    this.sprites = preparePapers().map((paper) => this.sizes.map((w) => {
+      let from = paper;
+      while (from.width > w * 2) from = this.shrink(from, from.width / 2);
+      return this.shrink(from, w);
+    }));
+    this.halo = glowSprite([255, 142, 50]);
+  }
+
+  shrink(from, w) {
+    const c = makeCanvas(Math.round(w), Math.round(w * LANTERN.H / LANTERN.W)), ctx = c.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(from, 0, 0, c.width, c.height);
+    return c;
+  }
+
+  /** One more lantern. With a word it is a near one, at the left or right side. */
+  release(w, h, word = null, right = false) {
+    const near = word ? 1 : Math.random() ** 1.9, depth = rand(.82, 1.1), dense = fx.dpr;
+    const size = word ? (PHONE ? 74 : 116) * depth * mix(1, 1.7, longText(word)) : mix(15, PHONE ? 46 : 78, near);
+    let images = pick(this.sprites);
+    if (word) {
+      const large = this.shrink(writeLantern(pick(preparePapers()), word), Math.min(LANTERN.W, size * dense));
+      images = [large.width / 4, large.width / 2].map((s) => this.shrink(large, s)).concat(large);
+    }
+    this.list.push({
+      near, size, images, age: 0,
+      x: (word ? (PHONE ? (right ? rand(.8, .87) : rand(.13, .2)) : right ? rand(.83, .93) : rand(.07, .17)) : rand(-.05, 1)) * w,
+      path: { from: near > .3 ? h + size : h * rand(.74, 1), line: h * rand(.38, .52), vanish: h * rand(.02, .2), speed: size * .55 + 11 },    // far ones start at the horizon
+      wind: word ? 1 : mix(2, 9, near), swing: rand(.35, .7), phase: rand(0, TAU), beat: rand(5, 9),
     });
-    for (let n = 1; n <= FILM.max; n++) {
-      const found = await Promise.any(['jpg', 'jpeg', 'png', 'webp', 'JPG', 'PNG'].map((ext) => probe(`${FILM.folder}${n}.${ext}`))).catch(() => null);
-      if (!found) break;
-      this.photos.push(found);
+    this.list.sort((a, b) => a.near - b.near);
+  }
+
+  draw(ctx, dt, w, h, quality) {
+    this.time += dt;
+    this.next -= dt;
+    if (this.next <= 0 && this.list.length < 90 && this.list.filter((p) => p.scale > .45).length < this.max * quality) {
+      this.release(w, h);
+      this.next = this.time < 14 ? rand(.15, .45) : rand(.5, 1.3);                  // many together at first
     }
-  },
+    ctx.imageSmoothingEnabled = true;
+    for (const p of this.list) {
+      p.age += dt;
+      const { y, scale } = flight(p.path, p.age), size = p.size * scale;
+      p.scale = scale;
+      p.x += (p.wind + 5 * (1 - scale) + Math.sin(p.age * p.swing + p.phase) * p.size * .08) * scale * dt;     // more wind higher up
+      // At the end the flame burns low, trembles and goes out
+      const left = clamp((scale - OUT) / .07), dying = left < 1 ? left * (.65 + .35 * Math.sin(p.age * 17 + p.phase)) : 1;
+      const seen = Math.min(1, p.age / 2) * mix(.62, 1, p.near) * dying;
+      const flame = .82 + .1 * Math.sin(p.age * p.beat + p.phase) + .08 * Math.sin(p.age * p.beat * 2.7);
+      const glow = Math.max(9, size * 3.1);
+      ctx.globalAlpha = seen * flame * mix(.95, .42, clamp(size / 22));             // far away only the light is left
+      ctx.drawImage(this.halo, p.x - glow / 2, y - glow * .42, glow, glow);
+      if (size < 4) continue;
+      ctx.globalAlpha = seen;
+      const tall = size * LANTERN.H / LANTERN.W * mix(.78, 1, scale);               // high up we look at it from below
+      const tilt = Math.sin(p.age * p.swing * 1.3 + p.phase) * .06, dense = fx.dpr;
+      ctx.translate(p.x, y);
+      ctx.rotate(tilt);
+      ctx.drawImage(p.images.find((c) => c.width >= size * dense) ?? p.images.at(-1), -size / 2, -tall / 2, size, tall);
+      ctx.rotate(-tilt);
+      ctx.translate(-p.x, -y);
+    }
+    this.list = this.list.filter((p) => p.scale > OUT && p.x < w + p.size * 2);
+    ctx.globalAlpha = 1;
+  }
+}
 
-  later(fn, ms) { this.timers.push(setTimeout(fn, ms)); },
-  clear() {
-    this.timers.forEach(clearTimeout);
-    this.timers = [];
-    clearInterval(this.cutter);
-    cancelAnimationFrame(this.raf);
-    if (this.rolling) { this.rolling.onfinish = null; this.rolling.cancel(); this.rolling = null; }
-  },
-
-  /** Without photos, only the preview shows the film, using coloured cards. */
-  schedule(preview) {
-    this.clear();
-    const available = preview || this.photos.length > 0;
-    $('#filmBtn').hidden = !available;
-    if (available) this.later(() => this.start(), FILM.startAfter);
-  },
-
-  buildPhotos() {
-    const figure = (...children) => { const el = document.createElement('figure'); el.append(...children); return el; };
-    const image = (src, cls) => Object.assign(new Image(), { src, className: cls, alt: '' });
-    const slides = this.photos.length
-      ? this.photos.map((src) => {
-        const shot = image(src, 'shot');
-        // Fill the screen when the shapes are close; otherwise show the whole photo.
-        shot.onload = () => {
-          const fit = (shot.naturalWidth / shot.naturalHeight) / (innerWidth / innerHeight);
-          shot.classList.toggle('is-whole', fit < .74 || fit > 1.35);
-        };
-        return figure(image(src, 'fill'), shot);
-      })
-      : Array.from({ length: 16 }, (_, i) => {
-        const el = figure(`Photo ${i + 1}`);
-        el.style.background = `hsl(${i * 67 % 360} 32% 40%)`;
-        return el;
-      });
-    $('#filmPhotos').replaceChildren(...slides);
-    return slides;
-  },
-
+const wishes = {
   start() {
-    this.clear();
-    this.slides = this.buildPhotos();
-    this.root.hidden = false;
-    document.body.classList.add('film-on');
-    celebration.root.inert = true;
-    $('#filmSkip').focus({ preventScroll: true });
-    fx.stopShow();
-    if (REDUCED) return this.roll();
-    this.runDays();
-    let at = FILM.days;
-    this.later(() => { this.root.dataset.phase = 'year'; }, at);
-    at += FILM.year;
-    for (const [text, light, time] of FILM.words) {
-      this.later(() => {
-        this.root.dataset.phase = 'words';
-        $('#filmWords').textContent = text;
-        $('.film-words').classList.toggle('is-light', light);
-      }, at);
-      at += time;
+    this.stop();
+    $('#wishSent').textContent = '';
+    let line = 0, word = 0;
+    const say = () => {
+      const text = WISHES[line++ % WISHES.length];
+      $('#wishLine').replaceChildren(Object.assign(document.createElement('span'), { textContent: text, lang: /[\u1780-\u17ff]/.test(text) ? 'km' : 'en' }));
+    };
+    const send = () => { if (!document.hidden) fx.lanterns.release(fx.w, fx.h, LANTERN_WORDS[word % LANTERN_WORDS.length], word++ % 2); };
+    // The first wish waits for the big 2027
+    this.opening = setTimeout(() => { say(); this.lines = setInterval(say, 4.6 * SECOND); }, 3 * SECOND);
+    if (REDUCED) return;
+    fx.lanterns = new LanternCrowd();
+    this.first = setTimeout(send, 3.5 * SECOND);
+    this.words = setInterval(send, (PHONE ? 5 : 3.2) * SECOND);
+  },
+
+  stop() {
+    clearTimeout(this.opening);
+    clearInterval(this.lines);
+    clearInterval(this.words);
+    clearTimeout(this.first);
+    fx.lanterns = null;
+    fx.dirty = true;
+    $('#lanterns').replaceChildren();
+    $('#wishLine').replaceChildren();
+  },
+
+  /** The visitor's own wish: a big lantern in front of everything. */
+  lantern(text, right) {
+    const el = document.createElement('div'), body = document.createElement('div');
+    el.className = 'lantern';
+    el.append(body);
+    const long = longText(text);                        // big ones also fly slower, so there is time to read
+    const look = { x: right ? '76%' : '24%', w: `${PHONE ? mix(8, 15, long) : mix(11, 21, long)}rem`, beat: `${rand(-3, 0)}s` };
+    // Shrunk once to the size it is shown at, so the browser has less to do in every frame
+    const full = writeLantern(pick(preparePapers()), text, 2), wide = Math.min(full.width, Math.round(parseFloat(look.w) * 16 * Math.min(2, devicePixelRatio || 1)));
+    const shown = makeCanvas(wide, Math.round(wide * LANTERN.H / LANTERN.W)), pen = shown.getContext('2d');
+    pen.imageSmoothingQuality = 'high';
+    pen.drawImage(full, 0, 0, shown.width, shown.height);
+    body.append(shown);
+    for (const [name, value] of Object.entries(look)) el.style.setProperty(`--${name}`, value);
+    $('#lanterns').append(el);
+    // The same flight as the others, prepared as an animation
+    const tall = el.offsetHeight, h = innerHeight, drift = rand(-.04, .04) * innerWidth;
+    const path = { from: h + tall * .55, line: h * .5, vanish: h * rand(.04, .1), speed: (h * .5 + tall * .55) / mix(8, 13, long) };
+    const frames = [];
+    for (let t = 0; ; t += .25) {
+      const { y, scale } = flight(path, t);
+      frames.push({ transform: `translate(${drift * (1 - scale)}px, ${y - tall / 2}px) scale(${scale * .97 + .03})`, opacity: Math.min(1, t, Math.max(0, (scale - OUT) / .07)) });
+      if (scale <= OUT) break;
     }
-    this.later(() => this.roll(), at);
+    el.animate(frames, { duration: frames.length * 250, fill: 'both' }).onfinish = () => el.remove();
   },
 
-  /** Slot-machine text: the old value rolls up and out as the new one arrives. */
-  setSlot(el, text, ms) {
-    if (el.dataset.value === text) return;
-    const first = !el.dataset.value, old = Object.assign(document.createElement('span'), { className: 'old', textContent: el.dataset.value });
-    const now = Object.assign(document.createElement('span'), { textContent: text });
-    el.dataset.value = text;
-    el.replaceChildren(now);
-    if (first || !ms) return;
-    el.append(old);
-    now.animate([{ transform: 'translateY(100%)' }, { transform: 'none' }], { duration: ms, easing: 'ease-out' });
-    old.animate([{ transform: 'none' }, { transform: 'translateY(-100%)' }], { duration: ms, easing: 'ease-out', fill: 'forwards' });
-  },
-
-  runDays() {
-    this.root.dataset.phase = 'days';
-    const canvas = $('#filmRuler'), ctx = canvas.getContext('2d'), dpr = Math.min(devicePixelRatio || 1, 2);
-    const w = canvas.clientWidth, h = canvas.clientHeight;
-    canvas.width = w * dpr;
-    canvas.height = h * dpr;
-    ctx.scale(dpr, dpr);
-    const name = (date) => date.toLocaleDateString('en', { month: 'short' }).toUpperCase();
-    const days = Array.from({ length: 365 }, (_, i) => new Date(2026, 0, i + 1));
-    const last = days.length - 1, pitch = Math.max(8, w / 52), bar = pitch * .55, mid = h * .46;
-    const day = $('#filmDay'), month = $('#filmMonth');
-    delete day.dataset.value;
-    delete month.dataset.value;
-
-    const began = performance.now();
-    let before = 0;
-    const draw = (now) => {
-      // Slow start, a rush through the year, and a slow arrival on 31 DEC
-      const x = clamp((now - began) / (FILM.days * .88)), at = last * x ** 3 * (x * (6 * x - 15) + 10);
-      const date = days[Math.round(at)];
-      this.setSlot(day, String(date.getDate()), at - before < .25 ? 150 : 0);
-      this.setSlot(month, name(date), 170);
-      before = at;
-
-      ctx.clearRect(0, 0, w, h);
-      ctx.textAlign = 'center';
-      ctx.font = `700 ${clamp(w / 75, 11, 18)}px Archivo, sans-serif`;
-      const reach = Math.ceil(w / 2 / pitch) + 1;
-      for (let i = Math.max(0, Math.floor(at) - reach); i <= Math.min(last, at + reach); i++) {
-        const off = i - at, px = w / 2 + off * pitch, starts = days[i].getDate() === 1;
-        const bulge = Math.exp(-((off / 5) ** 2)), tall = h * (.24 + .3 * bulge + (starts ? .14 * (1 - bulge) : 0));
-        const passed = off <= .5;
-        ctx.globalAlpha = clamp((1 - Math.abs(px - w / 2) / (w / 2)) * 3);
-        ctx.fillStyle = !passed ? '#2b2d31' : off > -7 ? `color-mix(in srgb, #f0b53a ${Math.round(100 + off * 14)}%, #f6f1e7)` : '#f6f1e7';
-        ctx.fillRect(px - bar / 2, mid - tall / 2, bar, tall);
-        if (starts) ctx.fillText(name(days[i]), px, h * .9);
-      }
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = '#f0b53a';
-      ctx.beginPath();
-      ctx.moveTo(w / 2 - 8, h * .05);
-      ctx.lineTo(w / 2 + 8, h * .05);
-      ctx.lineTo(w / 2, h * .05 + 10);
-      ctx.fill();
-      if (this.root.dataset.phase === 'days') this.raf = requestAnimationFrame(draw);
-    };
-    draw(began);
-  },
-
-  roll() {
-    this.root.dataset.phase = 'roll';
-    const { slides } = this;
-    let i = 0;
-    slides[0].classList.add('is-on');
-    // Every photo is seen at least once; a small set simply repeats.
-    const duration = Math.max(FILM.roll, slides.length * FILM.photo);
-    this.cutter = setInterval(() => {
-      slides[i].classList.remove('is-on');
-      i = (i + 1) % slides.length;
-      slides[i].classList.add('is-on');
-    }, REDUCED ? 4 * SECOND : FILM.photo);
-    if (REDUCED) return;                                // credits scroll by hand, Skip closes
-    const box = $('#filmCredits'), list = $('.credits-list', box);
-    this.rolling = list.animate(
-      [{ transform: `translateY(${box.clientHeight}px)` }, { transform: `translateY(${-list.offsetHeight}px)` }],
-      { duration, fill: 'both' },
-    );
-    this.rolling.onfinish = () => {
-      clearInterval(this.cutter);
-      this.root.dataset.phase = 'out';
-      this.later(() => this.stop(), .8 * SECOND);
-    };
-  },
-
-  /** Back to the celebration, or away from both when that closes too. */
-  stop({ resume = true } = {}) {
-    this.clear();
-    if (this.root.hidden) return;
-    this.root.hidden = true;
-    delete this.root.dataset.phase;
-    document.body.classList.remove('film-on');
-    celebration.root.inert = false;
-    if (!resume) return;
-    $('#celebrationClose').focus({ preventScroll: true });
-    fx.startShow({ picture: 2.5 });
+  /** The visitor's wish: it stays on this page and is not saved or sent anywhere. */
+  make(text) {
+    if (!text) return;
+    this.right = !this.right;
+    $('#wishSent').textContent = 'Your wish is flying into 2027 ✨';
+    if (REDUCED) return;
+    this.lantern(text, this.right);
+    for (const x of [.2, .5, .8]) fx.launch(x * fx.w, rand(.1, .25) * fx.h, { flame: 'gold', r: .15 });
   },
 };
+
+// Painted while the page is quiet, so midnight does not have to wait for it
+(window.requestIdleCallback ?? setTimeout)(preparePapers);
 
 const countdown = new Countdown($('#timer'), {
   onTick(left, now) {
@@ -2052,13 +1976,16 @@ function bindControls() {
   });
 
   $('#previewBtn').addEventListener('click', () => { audio.unlock(); celebration.start({ preview: !countdown.finished }); });
+  $('#wishForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    wishes.make($('#wishInput').value.trim());
+    $('#wishInput').value = '';
+  });
   $('#celebrationClose').addEventListener('click', () => celebration.stop());
   document.addEventListener('keydown', (e) => { 
     if (e.key !== 'Escape' || celebration.root.hidden) return;
-    if (film.root.hidden) celebration.stop(); else film.stop();
+    celebration.stop();
   });
-  $('#filmBtn').addEventListener('click', () => film.start());
-  $('#filmSkip').addEventListener('click', () => film.stop());
 
   // The first interaction anywhere allows the midnight sound to play later.
   for (const type of ['pointerup', 'keydown']) addEventListener(type, (e) => { if (!e.target.closest?.('#musicBtn')) audio.unlock(); }, { once: true });
@@ -2116,8 +2043,8 @@ function startLoop() {
     }
     // Behind the fireworks the sky is nearly black: a few updates a second are enough.
     skyTime += dt;
-    if (!REDUCED && film.root.hidden && (!party || (!fx.soft && ++frames % 6 === 0))) { sky.update(skyTime); sky.draw(skyTime); skyTime = 0; }
-    else if (!film.root.hidden || (party && fx.soft)) skyTime = 0;
+    if (!REDUCED && (!party || (!fx.soft && ++frames % 6 === 0))) { sky.update(skyTime); sky.draw(skyTime); skyTime = 0; }
+    else if (party && fx.soft) skyTime = 0;
     fx.frame(dt);
     requestAnimationFrame(frame);
   };
@@ -2127,7 +2054,6 @@ function startLoop() {
 $('#timezone').textContent = Intl.DateTimeFormat().resolvedOptions().timeZone.split('/').pop().replace(/_/g, ' ');
 $('#sceneName').textContent = sky.scene.name;
 bindControls();
-film.load();
 countdown.run();
 if (REDUCED) sky.draw(0);
 startLoop();
